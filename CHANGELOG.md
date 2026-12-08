@@ -10,11 +10,12 @@ version pinned to the app's unified line; the split makes the two independent.
 
 ### Changed
 
-- **Foxl can work in a tab you already have open when your message names it,** such as "in my
-  Emburse tab", with no side panel step. The tab joins Foxl's tab group in its window, where you
-  see it; remove it from the group to take it back. Foxl Desktop decides which tab your own words
-  name, and a page, an email or anything Foxl reads cannot choose one. This needs an up-to-date
-  Foxl Desktop.
+- **Foxl can work in a tab you already have open when your message names its site,** such as
+  "in my Emburse tab", or calls it "this tab" while you look at it, with no side panel step. The
+  tab joins Foxl's tab group in its window, where you see it; remove it from the group to take it
+  back. Foxl Desktop checks the tab's own site against your words, so a page's title, an email or
+  anything Foxl reads cannot choose a tab; when the site does not match what you called it, Foxl
+  asks you first. This needs an up-to-date Foxl Desktop.
 - **To decide, Foxl Desktop now receives the host name (such as `app.emburse.com`) and the title
   of your other open tabs,** never the rest of their addresses, and only through its browser
   connection (Chrome's native messaging), never the local socket. It asks only when a step in
