@@ -132,7 +132,7 @@ Screenshots capture a background tab without selecting it, including a chosen re
 
 **Extension traffic goes to Foxl on your computer.** It discovers `http://localhost:13847`, with `http://localhost:3847` as the fallback. The options page can set another port on this computer (`localhost`, `127.0.0.1` or `[::1]`); it refuses any other address, and an address an earlier version saved for another computer is not used.
 
-Page text, screenshots, the URLs and titles of the tabs Foxl works in (your other tabs only as a count), the file names, sizes and states of downloads a Foxl task tab started (once you allow download receipts), and chat requests can pass to that configured server. Foxl Desktop may then send task context to your chosen model provider or connected service. Local transport between Chrome and Desktop does not mean every part of the task stays on your computer.
+Page text, screenshots, the URLs and titles of the tabs Foxl works in (your other tabs as a count, and since 0.14.3 their host names and titles, sent only through the browser bridge when a step in your own chat needs a tab), the file names, sizes and states of downloads a Foxl task tab started (once you allow download receipts), and chat requests can pass to that configured server. Foxl Desktop may then send task context to your chosen model provider or connected service. Local transport between Chrome and Desktop does not mean every part of the task stays on your computer.
 
 The extension has no analytics endpoint, remote configuration, or remotely hosted
 executable code. Connection and appearance settings are stored in
@@ -175,7 +175,7 @@ The manifest requests access to all sites so the agent can work on the pages you
 | Permission | What it enables |
 | :--- | :--- |
 | `<all_urls>` | Read and interact with the pages you allow. |
-| `tabs` | Read the titles and URLs of the tabs Foxl works in, and open, navigate, switch or close them: the ones it opened, the ones in the tab group it makes (named Foxl; a group you make is yours, whatever you name it), and the tab you send a side panel message from with Current page on, which joins Foxl's tab group (remove it from the group to take it back). It acts in no other tab. |
+| `tabs` | Read the titles and URLs of the tabs Foxl works in, and open, navigate, switch or close them: the ones it opened, the ones in the tab group it makes (named Foxl; a group you make is yours, whatever you name it), the tab you send a side panel message from with Current page on, and (since 0.14.3) a tab you already have open that your own message names, which Foxl Desktop finds from your open tabs' host names and titles. Those two join Foxl's tab group (remove one from the group to take it back). It acts in no other tab. |
 | `scripting` | Read snapshots, scroll, and check the target page's current site access before and after a screenshot. |
 | `debugger` | Briefly attach to a background tab to read its viewport and capture its pixels without selecting it. |
 | `tabGroups` | Organize tabs opened for agent tasks. |

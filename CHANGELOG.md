@@ -6,6 +6,20 @@ This extension has its own version line, independent of the Foxl Desktop release
 number. It used to ship inside the Foxl monorepo, where a script kept its manifest
 version pinned to the app's unified line; the split makes the two independent.
 
+## v0.14.3 - December 7, 2026
+
+### Changed
+
+- **Foxl can work in a tab you already have open when your message names it,** such as "in my
+  Emburse tab", with no side panel step. The tab joins Foxl's tab group in its window, where you
+  see it; remove it from the group to take it back. Foxl Desktop decides which tab your own words
+  name, and a page, an email or anything Foxl reads cannot choose one. This needs an up-to-date
+  Foxl Desktop.
+- **To decide, Foxl Desktop now receives the host name (such as `app.emburse.com`) and the title
+  of your other open tabs,** never the rest of their addresses, and only through its browser
+  connection (Chrome's native messaging), never the local socket. It asks only when a step in
+  your own chat needs a tab. See PRIVACY.md.
+
 ## v0.14.2 - November 23, 2026
 
 ### Changed

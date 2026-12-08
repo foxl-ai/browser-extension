@@ -23,6 +23,10 @@ find:
   example by forging a message the service worker or a content script trusts.
 - A way for anything other than the local Foxl desktop app to drive the
   extension over its WebSocket connection.
+- A way to make the extension list your open tabs or adopt one into Foxl's tab
+  group other than Foxl Desktop's `list_open_tabs` / `adopt_tab` through Chrome's
+  native messaging (0.14.3), or to make Foxl act in a tab of yours outside Foxl's
+  tab group.
 - Page content, credentials, or browsing data leaving the machine to any host
   other than the configured local server.
 - A privilege the extension holds beyond what the README documents.
@@ -51,6 +55,10 @@ Stated here so a deviation is reportable as a bug rather than a design question:
 - It executes no remotely hosted code. No `eval`, no injected script tags, no
   WebAssembly.
 - It stores nothing outside `chrome.storage.local` and `chrome.storage.session` (this browser session's memory, which no page can read), and syncs nothing.
+- It acts only in Foxl's own tabs. It names your other open tabs (their host
+  names and titles, never the rest of their addresses) only to Foxl Desktop
+  through Chrome's native messaging, never over the local WebSocket, and a tab of
+  yours becomes Foxl's only by joining Foxl's tab group, where you see it.
 - It reads no cookies and intercepts no network traffic. It has neither the
   `cookies` nor the `webRequest` permission.
 - Its `debugger` permission could do both, so its use is bounded here too: it
