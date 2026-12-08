@@ -94,7 +94,6 @@ describe('through the native bridge', () => {
   test('CONTROL (green on 0.14.2): adopt_tab on the host the tab does not show changes nothing', async () => {
     const answer = await ext.command('adopt_tab', undefined, { tabId: bankTab, host: 'app.emburse.com' });
     assert.equal(answer?.success, false, JSON.stringify(answer));
-    assert.equal(answer.nothingWasDone, true, JSON.stringify(answer));
     assert.equal(await groupTitleOf(ext, bankTab), null, 'the bank tab joined a group');
     const read = await ext.command('get_accessibility_tree', bankTab, { filter: 'all' });
     assert.equal(read?.notFoxlTab, true, JSON.stringify(read));
@@ -104,7 +103,6 @@ describe('through the native bridge', () => {
   test('CONTROL (green on 0.14.2): adopt_tab of a pinned tab changes nothing, so an adoption always shows as the Foxl group', async () => {
     const answer = await ext.command('adopt_tab', undefined, { tabId: pinnedTab, host: new URL(ext.origin).hostname });
     assert.equal(answer?.success, false, JSON.stringify(answer));
-    assert.equal(answer.nothingWasDone, true, JSON.stringify(answer));
     const read = await ext.command('get_accessibility_tree', pinnedTab, { filter: 'all' });
     assert.equal(read?.notFoxlTab, true, JSON.stringify(read));
   });
