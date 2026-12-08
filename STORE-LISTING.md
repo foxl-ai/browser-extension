@@ -62,6 +62,8 @@ Where your data goes
   A custom server URL can name another port on this computer, never another computer.
 - Foxl Desktop manages the model connection and decides what context to send.
   Model and service settings are managed in the Desktop app.
+- When your message names a tab you already have open, Foxl Desktop reads the site
+  names and titles of your open tabs to find it, and that tab joins Foxl's tab group.
 - This extension has no analytics, no advertising SDK and no third-party identifier.
 
 Source code: https://github.com/foxl-ai/browser-extension
@@ -106,7 +108,7 @@ re-verified rather than remembered. Every unused permission has been REMOVED -
 | `storage` | Stores the user's optional custom server URL, appearance preference, and whether a desktop has ever been reachable (which is what lets the panel say "Foxl Desktop is required" instead of "disconnected"). `src/options.js`, `src/theme.js`, `src/service-worker.js`. |
 | `scripting` | Scrolls the requested page (`scrollPage` in `src/service-worker.js`), reads bounded snapshots (`src/page-snapshot.js`), and checks the current per-site access grant before and after debugger capture (`src/page-capture.js`). The page reader and activity indicator remain declared content scripts. |
 | `debugger` | Captures pixels from a tab in the background without selecting it: `chrome.tabs.captureVisibleTab` can capture only the selected tab, so without this a screenshot of the tab Foxl works in must switch the user away from the tab they are using. `src/page-capture.js` attaches temporarily, calls only `Page.getLayoutMetrics` and `Page.captureScreenshot`, and detaches on success or failure. Scripting checks prevent the capture path from bypassing withheld site access. Chrome does not permit `debugger` as an optional permission. No arbitrary CDP command or network recording is exposed. |
-| `tabs` | Core of the product: create, query, update, activate and close tabs on the user's instruction. Many call sites in `src/service-worker.js`. |
+| `tabs` | Core of the product: create, query, update, activate and close tabs on the user's instruction. Many call sites in `src/service-worker.js`. Since 0.14.3 also the host name and title of the user's other open tabs, sent only to the local Foxl Desktop through native messaging, so it can find the open tab the user's own message names (`listOpenTabs` / `adoptTab` in `src/service-worker.js`, rules in `src/open-tabs.js`). No new permission. |
 | `tabGroups` | Keeps the tabs Foxl opens in one dedicated group, so its work is visually separate from the user's own tabs. `chrome.tabGroups.get/query/update`. |
 | `downloads` (optional) | Requested only when the user chooses Allow under "Download receipts" on the options page (`chrome.permissions.request` in `src/options.js`); the extension works without it. Confirms that a file the user asked Foxl to download was really saved: a site's "your file is ready" screen is not a file, and Chrome can hold a second download behind its own prompt. `chrome.downloads.search` in `src/service-worker.js` keeps only downloads started within two minutes after Foxl acted in a tab on the download's own site; the user's other downloads are never read. Reported to the local Foxl app: file name (never the folder), size, state, error. Nothing is downloaded, opened, moved or removed through this API. |
 | `alarms` | An MV3 service worker is evicted, and a `setTimeout` dies with it. Alarms carry the reconnect backoff and the health re-check so a dropped connection recovers without the user reopening the panel. |
@@ -125,8 +127,12 @@ re-verified rather than remembered. Every unused permission has been REMOVED -
   content or screenshots; see PRIVACY.md.
 - Personal communications: **no**
 - Location: **no**
-- Web history: **no browsing-history collection**; snapshot baselines temporarily
-  hold the target URL in memory, as documented in PRIVACY.md.
+- Web history: **yes** (since 0.14.3): the host name and title of the user's other open
+  tabs go to the local Foxl Desktop, through native messaging only and only when a step in
+  the user's own chat needs a tab, so it can find the open tab their message names; nothing is
+  stored by the extension. Snapshot baselines temporarily hold the target URL in memory, as
+  documented in PRIVACY.md. Until 0.14.2 this box was unticked; it must be ticked in the
+  dashboard before 0.14.3 is submitted (RELEASING.md, "What still needs a person").
 - User activity: **no** (the extension records nothing; it forwards the user's own
   instruction and the page it acts on to the local desktop app)
 - Website content: **YES** - page text, field values, structure, and screenshots go

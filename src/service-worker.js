@@ -13,6 +13,7 @@ import { captureTabScreenshot, readAllowedPage } from './page-capture.js';
 import { getPageSnapshot, clearPageSnapshots } from './page-snapshot.js';
 import { loopbackServerUrl } from './server-url.js';
 import { isDesktopAddress, portOf } from './desktop-origin.js';
+import { adoptRefusal, openTabsAnswer } from './open-tabs.js';
 // globalThis.__foxlFilledPrint, the page reader's own fingerprint (WHAT A SAVED SIGN-IN TYPED, below).
 import './content-scripts/filled-print.js';
 
@@ -136,8 +137,10 @@ let focusedTabId = null; // The tab currently focused for agent operations
  * 0.12.0 (foxl-ai/pilot #6394): a click or a key press waits for what it started and reports it,
  * and holds back a form the desktop's chat already sent (`step-watch`, step-watch.js).
  * 0.12.1: a sign-in saved in Foxl Desktop is typed into the tab's own page (`fill-sign-in`, `fill_sign_in`).
+ * 0.14.3: Foxl Desktop may list the person's other open tabs and adopt the one their own message names, through
+ * native messaging only (`open-tabs`: `list_open_tabs`, `adopt_tab`; THE PERSON'S OWN OPEN TABS, below).
  */
-const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'step-watch', 'fill-sign-in'];
+const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'step-watch', 'fill-sign-in', 'open-tabs'];
 
 /*
  * WHERE FOXL LAST ACTED: the last time Foxl clicked, typed, pressed a key, chose an option or
@@ -512,7 +515,7 @@ function openNativeTransport() {
         return;
       }
       // Frames arrive already parsed - see property 1 in the block above.
-      handleServerMessage(message).catch((err) => {
+      handleServerMessage(message, 'native').catch((err) => {
         console.error('[Foxl] Message handler error:', err);
       });
     });
@@ -653,7 +656,7 @@ async function openWebSocketTransport() {
       serverSocket.onmessage = async (event) => {
         try {
           const message = JSON.parse(event.data);
-          await handleServerMessage(message);
+          await handleServerMessage(message, 'websocket');
         } catch (err) {
           console.error('[Foxl] Message parse error:', err);
         }
@@ -737,7 +740,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 /**
  * Handle messages from server
  */
-async function handleServerMessage(message) {
+/** One frame from the desktop. `via`: the channel it came on, 'native' or 'websocket' (NATIVE_ONLY_ACTIONS). */
+async function handleServerMessage(message, via) {
   const { type, requestId, data } = message;
   
   switch (type) {
@@ -784,7 +788,9 @@ async function handleServerMessage(message) {
       // A command of a run the person stopped is refused, input or not (STOP HOLDS, below).
       const stopGeneration = stopCount;
       const runOf = commandRun(data);
-      if (heldByStop(runOf)) {
+      if (NATIVE_ONLY_ACTIONS.has(data?.action) && via !== 'native') {
+        result = nativeOnlyRefusal(data.action);
+      } else if (heldByStop(runOf)) {
         result = stoppedRefusal(data?.action);
       } else if (INPUT_ACTIONS.has(data?.action)) {
         const tab = await resolveTargetTab(data.tabId);
@@ -879,7 +885,10 @@ function broadcastTabContexts() {
  *     that cannot join a group (pinned, or in a pop-up window) is kept by id for the session instead
  *     (`handedTabs`, in chrome.storage.session so a restarted worker still has it);
  *   - what one of those opens: a link's new tab joins the Foxl group by itself, and a pop-up window (a sign-in
- *     pop-up) counts by its opener (isFoxlTab).
+ *     pop-up) counts by its opener (isFoxlTab);
+ *   - since 0.14.3, a tab the person already had open that Foxl Desktop adopted (`adopt_tab`, through native
+ *     messaging only) because the person's own message names it: it joins the Foxl group like a handed tab, and
+ *     is Foxl's only while it is in the group (THE PERSON'S OWN OPEN TABS, below).
  * Anything else is refused by name, with nothing done, and a command never pulls a tab into
  * Foxl's group or focus on its own say-so (`switch_tab`, `add_to_group`, `navigate`).
  * `get_tabs` lists only Foxl's tabs, and counts the others (`otherTabs`) without naming them.
@@ -1215,12 +1224,31 @@ function notFoxlTab(tabId) {
     nothingWasDone: true,
     notFoxlTab: true,
     tabId,
-    error: `Tab ${tabId} is not one of Foxl's tabs, so nothing was done. Foxl acts only in tabs it opened (new_tab, and the tabs those open), tabs in the tab group Foxl made, and the tab the person sends a message from in Foxl's side panel. Open the page with new_tab, or ask the person to send a message from Foxl's side panel while on that tab, which moves it into Foxl's group.`,
+    error: `Tab ${tabId} is not one of Foxl's tabs, so nothing was done. Foxl acts only in tabs it opened (new_tab, and the tabs those open), tabs in the tab group Foxl made, and the tab the person sends a message from in Foxl's side panel. Open the page with new_tab, or ask the person to send a message from Foxl's side panel while on that tab, which moves it into Foxl's group. An up-to-date Foxl Desktop also works in a tab the person already has open when their own message names it, with no side panel step.`,
   };
 }
 
-/** The actions that name no tab of their own (a list, the group, a new tab, the downloads). */
-const TABLESS_ACTIONS = new Set(['get_tabs', 'get_pilot_tabs', 'list_contexts', 'collapse_group', 'expand_group', 'new_tab', 'get_downloads']);
+/**
+ * The actions that name no tab of their own (a list, the group, a new tab, the downloads). `adopt_tab` names the
+ * person's tab in its params and makes its own checks (adoptTab): it is never a command in that tab.
+ */
+const TABLESS_ACTIONS = new Set(['get_tabs', 'get_pilot_tabs', 'list_contexts', 'collapse_group', 'expand_group', 'new_tab', 'get_downloads', 'list_open_tabs', 'adopt_tab']);
+
+/*
+ * THE PERSON'S OWN OPEN TABS (0.14.3, src/open-tabs.js). Answered only for a frame that came through Chrome's native
+ * messaging, from Foxl Desktop's browser bridge: over the local WebSocket any program on this computer can be the
+ * other end (#7802), and these two name and adopt tabs that are not Foxl's.
+ */
+const NATIVE_ONLY_ACTIONS = new Set(['list_open_tabs', 'adopt_tab']);
+
+function nativeOnlyRefusal(action) {
+  return {
+    success: false,
+    nothingWasDone: true,
+    nativeOnly: true,
+    error: `${action} is answered only through Foxl Desktop's browser connection (Chrome's native messaging), not over the local socket this command came on, so nothing was done. In Foxl Desktop, Settings > Web Access, choose Reinstall browser connection.`,
+  };
+}
 
 /*
  * ONE INPUT AT A TIME, PER TAB, WITH A DEADLINE (src/input-queue.js has the measurements).
@@ -1433,7 +1461,14 @@ async function dispatchBrowserCommand({ action, targetTabId, params, deadline })
         
       case 'get_tabs':
         return await getTabs();
-        
+
+      // 0.14.3, through native messaging only (NATIVE_ONLY_ACTIONS): THE PERSON'S OWN OPEN TABS, below.
+      case 'list_open_tabs':
+        return await listOpenTabs();
+
+      case 'adopt_tab':
+        return await adoptTab(params);
+
       case 'get_pilot_tabs':
         return await getPilotTabs();
         
@@ -2535,6 +2570,46 @@ async function getTabs() {
   } catch (err) {
     return { success: false, error: err.message };
   }
+}
+
+/*
+ * THE PERSON'S OWN OPEN TABS (0.14.3, src/open-tabs.js has the rules). `list_open_tabs` answers Foxl Desktop's
+ * decision only, and `adopt_tab` puts the one tab it decided on in the Foxl tab group of that tab's own window, the
+ * way a tab handed over from the side panel joins it (handTab), with no keep-by-id fallback: an adopted tab is always
+ * in the group, where the person sees it and takes it back by removing it. It is never noted in tabContexts or
+ * handedTabs, so once it leaves the group it is the person's again. Both answer only through native messaging
+ * (NATIVE_ONLY_ACTIONS).
+ */
+async function openTabsContext() {
+  const windows = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => []);
+  const last = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+  return { normalWindows: new Set(windows.map((w) => w.id)), desktopPorts: await desktopPorts(), lastFocusedWindow: last?.id ?? null };
+}
+
+async function listOpenTabs() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    const foxl = await foxlTabsAmong(tabs);
+    return openTabsAnswer(tabs, foxl, await openTabsContext());
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+async function adoptTab(params) {
+  const tabId = params?.tabId;
+  const refuse = (why) => ({ success: false, nothingWasDone: true, tabId, error: `${why}, so nothing was done.` });
+  if (!Number.isSafeInteger(tabId) || tabId < 0) return refuse('adopt_tab needs the tabId list_open_tabs answered');
+  let tab;
+  try { tab = await chrome.tabs.get(tabId); } catch { return refuse(`Tab ${tabId} is closed`); }
+  if (await isFoxlTab(tabId)) return { success: true, adopted: false, alreadyFoxl: true, tabId, url: tab.url, title: tab.title };
+  const why = adoptRefusal(tab, params?.host, await openTabsContext());
+  if (why) return refuse(why);
+  if (!(await joinFoxlGroup(tab))) return refuse(`Tab ${tabId} could not join Foxl's tab group`);
+  const now = await chrome.tabs.get(tabId).catch(() => tab);
+  // A group Foxl collapsed (collapse_group) is opened, so the tab shows in the tab strip.
+  if (Number.isSafeInteger(now.groupId) && now.groupId >= 0) await chrome.tabGroups.update(now.groupId, { collapsed: false }).catch(() => {});
+  return { success: true, adopted: true, tabId, url: now.url, title: now.title, groupId: now.groupId };
 }
 
 /**

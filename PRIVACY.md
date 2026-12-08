@@ -5,7 +5,7 @@ services have their own policy at <https://foxl.ai/privacy>; that distinction
 matters here: the extension hands page data to its configured Foxl server, and the
 desktop app decides what context to send to the model or connected service.
 
-Last updated: November 23, 2026.
+Last updated: December 7, 2026.
 
 ## The short version
 
@@ -31,6 +31,7 @@ about them is more useful than a reassuring summary:
 | Page content: text, labels, field values, and structure of the pages you point the agent at | So the agent can understand a page and find the element to act on | The configured Foxl server |
 | Screenshots of the requested tab, including a rectangle or the full document | Visual confirmation of what the page looks like | The configured Foxl server |
 | The URLs and titles of the tabs Foxl works in (your other tabs only as a count) | So a task can move between sites and the agent knows where it is | The configured Foxl server |
+| The host name (such as `app.emburse.com`, never the rest of the address) and the title of each of your other open tabs, at most 80, from normal windows only, never a pinned or private tab (0.14.3) | So Foxl Desktop can decide whether your own message names one of them ("in my Emburse tab"). Foxl works in such a tab only after it joins Foxl's tab group | Foxl Desktop, only through its browser connection (Chrome's native messaging, never the local socket), and only when a step in your own chat needs a tab. The desktop sends them to your configured model for that one decision; the extension stores none of it |
 | Your side-panel messages and recent replies | To answer your request and follow-up questions | The configured Foxl server |
 | Actions the agent performs: clicks, typed text, navigation | They are the work itself | Performed in your browser |
 | After a click or key press that sent a form or loaded a page: the page's title, first heading and first 300 characters of text, and the form's address, its button's words and up to eight of its answers (its choices, such as boxes ticked, options, amounts and dates, or its words when it has no choices; its stable hidden fields such as a product id, never a per-load token; never a form with a password field, and never a sign-in step: a username, a current password or a one-time code) | So Foxl knows what the step did before it reads the page, and does not send the same form twice by mistake | The configured Foxl server, and the extension's own session storage (below) |
@@ -80,7 +81,7 @@ it, and so the two cannot drift apart quietly.
 | Authentication information | **Yes, used, not collected** | A sign-in you saved in Foxl Desktop (username, password or one-time code) is received from the configured Foxl server and typed into that site's own page when Foxl signs you in there; the extension stores none of it and sends it nowhere else. Password and hidden field values, and the fields a saved sign-in filled, are omitted from text snapshots. The code calls no cookie or token API. Sensitive information can still be present in website content or screenshots. |
 | Personal communications | No | Not extracted or singled out, for the same reason as personally identifiable information above. |
 | Location | No | Not collected. No geolocation API is used. |
-| Web history | No browsing-history collection | The extension reads the target tab's URL and title. Snapshot baselines temporarily hold the URL in memory; they are not a history database. Only if you allow download receipts on the options page (the optional `downloads` permission): a download that a tab Foxl is working in starts is reported to the configured Foxl server with its file name (never its folder), size, state and source address without its query, read from Chrome's own download list when Foxl asks. Your other downloads are never read. |
+| Web history | **Yes** (since 0.14.3) | The extension reads the target tab's URL and title. Snapshot baselines temporarily hold the URL in memory; they are not a history database. Since 0.14.3, when Foxl Desktop asks through its browser connection (Chrome's native messaging), the host name and title of each of your other open tabs (at most 80; never the path, query or fragment, never a pinned or private tab) go to Foxl Desktop so it can decide whether your own message names one of them; the extension keeps none of it. Only if you allow download receipts on the options page (the optional `downloads` permission): a download that a tab Foxl is working in starts is reported to the configured Foxl server with its file name (never its folder), size, state and source address without its query, read from Chrome's own download list when Foxl asks. Your other downloads are never read. |
 | User activity | No | Your clicks, keystrokes and mouse movement are not recorded. The clicks and typing that do happen are the agent carrying out the instruction you gave it. Only a form sent while one of the agent's own clicks or key presses waits for its answer is described to the configured Foxl server; a form you send yourself at any other time is never recorded or stopped. |
 
 The three certifications the store requires, each true of this code:
@@ -142,6 +143,8 @@ Anything the desktop app retains after receiving this data is covered by
   types into or clicks on a page, and right after it reads or captures one, a border around
   the page and a **Stop Foxl** button show on it, whatever the desktop app sends (since 0.14.1);
   between those steps they stay while the desktop app says a run is under way.
+- **Take a tab back.** A tab you already had open joins Foxl's tab group when your own
+  message names it (0.14.3). Remove it from the group and Foxl no longer works in it.
 - **Cut the connection.** Quit the desktop app. With nothing listening on
   its configured server, the extension receives no new task commands.
 - **Stop a task.** Pressing **Stop Foxl** on a page tells Foxl Desktop to stop that
