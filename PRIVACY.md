@@ -51,8 +51,10 @@ uses it only for `Page.getLayoutMetrics` and `Page.captureScreenshot` on a tab i
 the background; it does not request arbitrary CDP commands from the desktop, read
 cookies, or record network traffic. Chrome shows a "started debugging this
 browser" bar while it is attached. A real scripting call checks Chrome's current site access
-before attachment and before returning the image. The debugger is detached
-after capture, including on failure.
+before every image and before returning it. Between the images of one task the
+debugger stays attached to that tab, and nothing is sent to it. It is detached when
+the task ends, when you press Stop Foxl, when the tab leaves Foxl's tab group, or at
+most a minute after the last image, including on failure.
 
 ## What the extension does not do
 

@@ -6,6 +6,21 @@ This extension has its own version line, independent of the Foxl Desktop release
 number. It used to ship inside the Foxl monorepo, where a script kept its manifest
 version pinned to the app's unified line; the split makes the two independent.
 
+## Unreleased
+
+### Fixed
+
+- **A page no longer jumps or looks broken while Foxl works in it.** A click or typing moves the
+  page only when its target is out of view, and never slides a carousel or a clipped column that
+  you could not slide back.
+- **The frame Foxl draws around what it clicks is on it,** not where it was before the page moved.
+- **Scrolling stays smooth under Foxl's border.** Its pulse no longer makes Chrome paint the whole
+  page again for every frame.
+- **Chrome's "started debugging this browser" bar comes once for a task, not once for every
+  picture of a background tab,** so the page you are reading is not pushed down and up again each
+  time. Foxl stays attached to its own tab between pictures, and lets go when the task ends, when
+  you press Stop or Cancel, when you take the tab out of its group, or a minute after the last one.
+
 ## v0.14.3 - December 7, 2026
 
 ### Changed

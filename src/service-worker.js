@@ -9,7 +9,7 @@
  */
 
 import { createInputQueue } from './input-queue.js';
-import { captureTabScreenshot, readAllowedPage } from './page-capture.js';
+import { captureTabScreenshot, readAllowedPage, releaseDebugger } from './page-capture.js';
 import { getPageSnapshot, clearPageSnapshots } from './page-snapshot.js';
 import { loopbackServerUrl } from './server-url.js';
 import { isDesktopAddress, portOf } from './desktop-origin.js';
@@ -818,6 +818,7 @@ async function handleServerMessage(message, via) {
       // After a Stop this is the desktop's answer to it (it has sent one in reply to stop_agent since before 0.7).
       if (stopLatch) stopLatch.answeredAt = Date.now();
       await hideAgentIndicators(data?.tabId);
+      releaseDebugger();
       break;
 
     default:
@@ -2914,6 +2915,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         inputQueue.stop();
         if (!sendToServer({ type: 'stop_agent' })) stopLatch.unsent = true;
         await hideAgentIndicators(sender.tab?.id);
+        releaseDebugger({ now: true });
         sendResponse({ success: true });
         break;
 

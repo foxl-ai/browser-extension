@@ -10,6 +10,12 @@
  * extension's frame, an existing session) or cannot draw a background tab (a PDF), a
  * viewport capture falls back to 0.8.1's select-capture-restore instead of failing.
  *
+ * ONE BAR FOR A RUN, NOT ONE FOR EVERY PICTURE. Chrome shows that bar in every tab while an extension is attached and
+ * for 5 s after, so attaching and detaching for each picture pushed the page the person was looking at down and let it
+ * up again each time (most pictures of one chat are 5 to 60 s apart). The tab therefore stays attached between pictures
+ * (`hold`), with nothing sent to it, until the run's end (`releaseDebugger`, from the desktop's hide), the person's Stop
+ * or Cancel on the bar, or HOLD_MS after the last picture. Each picture still checks the site access first.
+ *
  * Chrome's debugger permission is required, not optional:
  * developer.chrome.com/docs/extensions/reference/api/permissions
  * It does NOT enforce the person's per-site extension access. Each capture therefore
@@ -23,6 +29,51 @@ const CAPTURE_TIMEOUT_MS = 20_000;
 const PAGE_READ_TIMEOUT_MS = 5_000;
 // ChromeDevTools/devtools-protocol: json/browser_protocol.json, version 1.3.
 const PROTOCOL_VERSION = '1.3';
+
+/** How long the debugger stays attached after the last picture, when nothing says the run ended. */
+const HOLD_MS = 60_000;
+/** After the desktop's hide: it sends one before every picture too, which comes within this. */
+const HIDE_RELEASE_MS = 2_000;
+const held = new Set(); // tabIds attached now
+let capturing = 0;
+let releaseTimer = null;
+let releaseAsked = false; // while a picture was being taken
+
+chrome.debugger?.onDetach?.addListener(({ tabId }) => { held.delete(tabId); });
+// A tab moved out of its group is the person's again: nothing of Foxl's stays attached to it.
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if ('groupId' in change && held.has(tabId)) releaseDebugger({ now: true });
+});
+
+function releaseAfter(ms) {
+  clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    if (capturing) return; // its end lets go, or sets the timer again
+    for (const tabId of held) chrome.debugger.detach({ tabId }).catch(() => {});
+    held.clear();
+  }, ms);
+}
+
+/** The run ended (or paused): let go of every tab. `now` for the person's Stop. */
+export function releaseDebugger({ now = false } = {}) {
+  if (capturing) releaseAsked = true;
+  else if (held.size) releaseAfter(now ? 0 : HIDE_RELEASE_MS);
+}
+
+/** Attached already, or attached now; throws Chrome's refusal. */
+async function attach(tabId) {
+  if (held.has(tabId)) return;
+  try {
+    await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION);
+  } catch (err) {
+    // A worker that was restarted forgot what it held. Chrome lets an extension detach only its own session, so this
+    // fails, and the refusal stands, when the tab is someone else's.
+    await chrome.debugger.detach({ tabId }).catch(() => { throw err; });
+    await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION);
+  }
+  held.add(tabId);
+}
 
 /** A real scripting call checks Chrome's current host grant, including withheld sites. */
 export async function readAllowedPage(tabId, reader = () => ({
@@ -138,10 +189,12 @@ async function capture(tabId, options, deadline) {
   if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error('A target tab is required for a screenshot.');
   const target = { tabId };
   let before;
-  let attached = false;
   let finished = false;
   let hidden = false;
   const timers = new Set();
+  capturing += 1;
+  releaseAsked = false;
+  clearTimeout(releaseTimer);
   const bounded = async (operation) => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('The screenshot timed out without changing the active tab.');
@@ -175,10 +228,9 @@ async function capture(tabId, options, deadline) {
     }
     let refused = null;
     await bounded(async () => {
-      try { await chrome.debugger.attach(target, PROTOCOL_VERSION); } catch (err) { refused = err; return; }
+      try { await attach(tabId); } catch (err) { refused = err; return; }
       // An attach that finishes after a timeout must not leave a debugging session behind.
-      if (finished) { await chrome.debugger.detach(target); return; }
-      attached = true;
+      if (finished) releaseAfter(0);
     });
     if (refused) {
       if (!viewportOnly) throw refused;
@@ -201,8 +253,6 @@ async function capture(tabId, options, deadline) {
       if (!viewportOnly) {
         throw new Error('The tab has not been drawn since it reloaded in the background, so it has no size yet. Take a plain screenshot first, then the clip or full page.');
       }
-      await chrome.debugger.detach(target).catch(() => {});
-      attached = false;
       return await bounded(() => captureVisible(tab, timers, deadline, true));
     }
     if (options.fullPage && options.clip) throw new Error('Choose fullPage or clip, not both.');
@@ -221,7 +271,7 @@ async function capture(tabId, options, deadline) {
     // Hide only the overlay belonging to this extension in this document. Its own
     // deadline and self-restore cover an unresponsive page or a service-worker restart.
     hidden = await hideOverlay(tabId, deadline, timers, current.documentId);
-    const result = await bounded(() => chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
+    const take = () => chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
       format: 'png',
       fromSurface: true,
       captureBeyondViewport: !!options.fullPage,
@@ -230,7 +280,10 @@ async function capture(tabId, options, deadline) {
       // the actual PNG dimensions and this CSS rectangle.
       clip: { x: viewport.pageX + rect.x, y: viewport.pageY + rect.y,
         width: rect.width, height: rect.height, scale: 1 },
-    }));
+    });
+    // Chrome sometimes answers the first picture after an attach with "Unable to capture screenshot" (seen in CI with a
+    // real window, and not on the next run), while its bar is still resizing the tab. Asked once more when that is over.
+    const result = await bounded(() => take().catch(() => sleep(500).then(take)));
     const after = await bounded(() => readAllowedPage(tabId));
     sameDocument(current, after);
     if (!result?.data) throw new Error('Chrome returned no screenshot.');
@@ -244,7 +297,8 @@ async function capture(tabId, options, deadline) {
     finished = true;
     for (const timer of timers) clearTimeout(timer);
     if (hidden) showOverlay(tabId, before.documentId);
-    if (attached) await chrome.debugger.detach(target).catch(() => {});
+    capturing -= 1;
+    if (held.size) releaseAfter(releaseAsked ? 0 : HOLD_MS);
   }
 }
 

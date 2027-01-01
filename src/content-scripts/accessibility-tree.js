@@ -732,20 +732,85 @@
     return hit;
   }
 
+  /** How far to scroll so `start..end` is inside `low..high`: 0 when it is, or when the span is longer and its middle shows. */
+  function scrollNeeded(start, end, low, high) {
+    const middle = (start + end) / 2;
+    const fits = end - start <= high - low;
+    if (fits ? start >= low && end <= high : middle >= low && middle <= high) return 0;
+    return middle - (low + high) / 2;
+  }
+
   /**
-   * Where a person would click this element, in viewport CSS pixels, after scrolling it
+   * Bring an element into view by moving as little as a person would: nothing when it is already in view, and only
+   * what a person can scroll too. `scrollIntoView({ block: 'center', inline: 'center' })` moved the page on every
+   * click, sideways as well on a page wider than its window, and it also scrolls `overflow: hidden` boxes (a carousel,
+   * a clipped column), which the person then cannot put back. An element only such a box clips stays clipped: the
+   * events are dispatched on the element itself, so the click still reaches it.
+   *
+   * In view but behind a bar that stays while the page scrolls (a sticky header) is not in view: then it goes to the
+   * middle, unless that is behind it too (a dialog). Behind anything else (the label drawn over a checkbox, a picture
+   * over its link) it stays: that moves with it, so scrolling would uncover nothing.
+   */
+  function behindBar(el, x, y) {
+    const hit = deepElementFromPoint(x, y);
+    for (let n = hit; n && !composedContains(n, el); n = n.assignedSlot || n.parentNode || n.host) {
+      if (n instanceof Element && /fixed|sticky/.test(window.getComputedStyle(n).position)) return !composedContains(el, hit);
+    }
+    return false;
+  }
+  function reveal(el) {
+    const shown = window.getComputedStyle(el).display === 'contents'
+      ? [...el.children].find((child) => isVisible(child)) || el : el;
+    let pinned = window.getComputedStyle(shown).position === 'fixed';
+    // The window scrolls by <html>'s overflow, or <body>'s when <html> has none (CSS Overflow 3, 3.3); a <body> whose
+    // overflow was not taken for the window is a box of its own.
+    const html = document.documentElement;
+    const ofHtml = window.getComputedStyle(html);
+    const fromBody = !!document.body && ofHtml.overflowX === 'visible' && ofHtml.overflowY === 'visible';
+    const page = fromBody ? window.getComputedStyle(document.body) : ofHtml;
+    for (let p = shown.assignedSlot || shown.parentNode || null; p && !pinned; p = p.assignedSlot || p.parentNode || p.host) {
+      if (!(p instanceof Element) || p === html || (fromBody && p === document.body)) continue;
+      const style = window.getComputedStyle(p);
+      const x = /auto|scroll/.test(style.overflowX) && p.scrollWidth > p.clientWidth;
+      const y = /auto|scroll/.test(style.overflowY) && p.scrollHeight > p.clientHeight;
+      if (x || y) {
+        const box = p.getBoundingClientRect();
+        const r = shown.getBoundingClientRect();
+        const left = x ? scrollNeeded(r.left, r.right, box.left + p.clientLeft, box.left + p.clientLeft + p.clientWidth) : 0;
+        const top = y ? scrollNeeded(r.top, r.bottom, box.top + p.clientTop, box.top + p.clientTop + p.clientHeight) : 0;
+        if (left || top) p.scrollBy({ left, top, behavior: 'instant' });
+      }
+      pinned = style.position === 'fixed';
+    }
+    if (pinned) return; // it does not move with the page
+    const r = shown.getBoundingClientRect();
+    const width = document.documentElement.clientWidth || window.innerWidth;
+    const height = window.innerHeight;
+    const locked = (overflow) => /hidden|clip/.test(overflow); // behind an open dialog, say
+    const left = locked(page.overflowX) ? 0 : scrollNeeded(r.left, r.right, 0, width);
+    let top = locked(page.overflowY) ? 0 : scrollNeeded(r.top, r.bottom, 0, height);
+    if (!left && !top && !locked(page.overflowY)) {
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      if (behindBar(shown, x, y) && !behindBar(shown, x, height / 2)) top = y - height / 2;
+    }
+    if (left || top) window.scrollBy({ left, top, behavior: 'instant' });
+  }
+  window.__pilotReveal = reveal;
+
+  /**
+   * Where a person would click this element, in viewport CSS pixels, after bringing it
    * into view - and whether a click there would actually reach it (`hitsTarget`, with what
    * covers it otherwise). The click's pointer events carry these coordinates.
    */
   window.__pilotElementInfo = function(refId) {
     const el = window.__pilotGetElement(refId);
     if (!el) return notFound(refId);
-    // A `display: contents` element has no box of its own: its first shown child is scrolled into view, and the point
-    // is the middle of what it draws, as the read measures it (`drawnRect`). Every other element as before.
+    // A `display: contents` element has no box of its own: its first shown child is brought into view (`reveal`), and
+    // the point is the middle of what it draws, as the read measures it (`drawnRect`). Every other element as before.
     const style = window.getComputedStyle(el);
     const contents = style.display === 'contents';
-    const anchor = contents ? [...el.children].find((child) => isVisible(child)) || el : el;
-    anchor.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    reveal(el);
     const r = contents ? drawnRect(el, style) : el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) {
       return { success: false, error: `Element ${refId} takes no space on the page (it is hidden). Take a new snapshot.` };
@@ -771,7 +836,7 @@
   window.__pilotFocusForTyping = function(refId) {
     const el = window.__pilotGetElement(refId);
     if (!el) return notFound(refId);
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    reveal(el);
     if (typeof el.focus === 'function') el.focus({ preventScroll: true });
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
       try { el.select(); } catch { /* some input types (number, email) refuse select() */ }
@@ -937,7 +1002,8 @@
   window.__pilotFocusElement = function(refId) {
     const el = window.__pilotGetElement(refId);
     if (!el) return notFound(refId);
-    if (typeof el.focus === 'function') el.focus({ preventScroll: false });
+    reveal(el);
+    if (typeof el.focus === 'function') el.focus({ preventScroll: true });
     const active = deepActiveElement();
     if (!active || !(active === el || composedContains(el, active))) {
       return { success: false, error: `Element ${refId} (${describe(el)}) cannot take focus, so a key press would go elsewhere.` };
