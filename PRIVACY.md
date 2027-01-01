@@ -84,6 +84,9 @@ it, and so the two cannot drift apart quietly.
 | Web history | **Yes** (since 0.14.3) | The extension reads the target tab's URL and title. Snapshot baselines temporarily hold the URL in memory; they are not a history database. Since 0.14.3, when Foxl Desktop asks through its browser connection (Chrome's native messaging), the host name and title of each of your other open tabs (at most 80; never the path, query or fragment, never a pinned or private tab) go to Foxl Desktop so it can decide whether your own message names one of them; the extension keeps none of it. Only if you allow download receipts on the options page (the optional `downloads` permission): a download that a tab Foxl is working in starts is reported to the configured Foxl server with its file name (never its folder), size, state and source address without its query, read from Chrome's own download list when Foxl asks. Your other downloads are never read. |
 | User activity | No | Your clicks, keystrokes and mouse movement are not recorded. The clicks and typing that do happen are the agent carrying out the instruction you gave it. Only a form sent while one of the agent's own clicks or key presses waits for its answer is described to the configured Foxl server; a form you send yourself at any other time is never recorded or stopped. |
 
+Firefox asks at install instead (`data_collection_permissions` in the Firefox build's manifest): the two rows above
+answered Yes as collected, website content and browsing activity. It is the same data, to the same Foxl Desktop.
+
 The three certifications the store requires, each true of this code:
 
 - Data is **not sold** to third parties, and is not transferred to any third party for

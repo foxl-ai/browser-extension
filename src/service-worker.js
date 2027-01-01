@@ -149,9 +149,14 @@ const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'st
  */
 const actedTabs = new Map(); // tabId -> { at: ms, origin }
 
-// Enable side panel to open on action click
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
-  .catch((error) => console.error('[Foxl] Failed to set panel behavior:', error));
+// The toolbar button opens the panel: Chrome's side panel, or Firefox's sidebar (sidebar_action, which has no
+// "open on click" setting of its own and opens only from inside the click).
+if (chrome.sidePanel) {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
+    .catch((error) => console.error('[Foxl] Failed to set panel behavior:', error));
+} else if (chrome.sidebarAction) {
+  chrome.action.onClicked.addListener(() => { chrome.sidebarAction.toggle(); });
+}
 
 /**
  * Get server URL from storage, or auto-discover by probing ports
@@ -298,9 +303,10 @@ let desktopRequiresBridge = false;
  * host that EXISTS, and never sends the extension to the local socket.
  */
 function nativeHostAbsent(message) {
-  return /^(?:Specified native messaging host not found|Access to the specified native messaging host is forbidden)\.?$/.test(
-    String(message || '').trim(),
-  );
+  const text = String(message || '').trim();
+  return /^(?:Specified native messaging host not found|Access to the specified native messaging host is forbidden)\.?$/.test(text)
+    // Firefox says both with one sentence (toolkit/components/extensions/NativeMessaging.sys.mjs).
+    || /^(?:Error: )?No such native application [a-z0-9._]+$/.test(text);
 }
 
 /*
@@ -520,8 +526,9 @@ function openNativeTransport() {
       });
     });
 
-    port.onDisconnect.addListener(() => {
-      const detail = chrome.runtime.lastError?.message || '';
+    port.onDisconnect.addListener((closed) => {
+      // Firefox puts the reason on the port itself (runtime.Port `error`), Chrome in lastError.
+      const detail = chrome.runtime.lastError?.message || closed?.error?.message || '';
       clearTimeout(probeTimer);
       if (!probed) {
         nativeUnavailableReason = detail || 'the native host closed the port';
@@ -639,7 +646,7 @@ async function openWebSocketTransport() {
          */
         if (event.code === 4004) {
           desktopRequiresBridge = true;
-          nativeUnavailableReason = `Foxl Desktop requires the verified browser connection and Chrome could not start it (${nativeUnavailableReason || 'no answer'})`;
+          nativeUnavailableReason = `Foxl Desktop requires the verified browser connection and this browser could not start it (${nativeUnavailableReason || 'no answer'})`;
           console.warn(`[Foxl] Desktop refused the socket: ${event.reason || 'pairing required'}.`
             + ' In Foxl Desktop, Settings > Web Access, choose Reinstall browser connection.');
         }
@@ -1246,7 +1253,7 @@ function nativeOnlyRefusal(action) {
     success: false,
     nothingWasDone: true,
     nativeOnly: true,
-    error: `${action} is answered only through Foxl Desktop's browser connection (Chrome's native messaging), not over the local socket this command came on, so nothing was done. In Foxl Desktop, Settings > Web Access, choose Reinstall browser connection.`,
+    error: `${action} is answered only through Foxl Desktop's browser connection (native messaging), not over the local socket this command came on, so nothing was done. In Foxl Desktop, Settings > Web Access, choose Reinstall browser connection.`,
   };
 }
 

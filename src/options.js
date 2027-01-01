@@ -52,7 +52,9 @@ const COMMAND_LABELS = {
 const shortcutsList = document.getElementById('shortcutsList');
 
 function openShortcutsTab() {
-  chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+  // Firefox opens its own shortcuts page by this call (137+) and lets no extension open it by address.
+  if (chrome.commands.openShortcutSettings) chrome.commands.openShortcutSettings();
+  else chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
 }
 
 if (shortcutsList && chrome.commands?.getAll) {
@@ -63,7 +65,7 @@ if (shortcutsList && chrome.commands?.getAll) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'shortcut shortcut-clickable';
-      row.title = 'Click to change in Chrome shortcuts settings';
+      row.title = 'Click to change in your browser\'s shortcut settings';
       row.addEventListener('click', openShortcutsTab);
 
       const name = document.createElement('span');
