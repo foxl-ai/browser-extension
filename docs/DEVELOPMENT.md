@@ -112,7 +112,8 @@ The extension reaches Foxl Desktop through Chrome's native messaging first: `chr
 Capture supports HTTP(S) pages, and file pages with "Allow access to file URLs" on. The selected
 tab of a window is captured with `tabs.captureVisibleTab`; only a background tab is attached to.
 It checks the site-access grant using `scripting.executeScript`, hides its own overlay, and
-detaches even on failure. An inaccessible page, navigation during capture, or deadline produces
+stays attached for the next capture: `releaseDebugger` lets go 2 s after the desktop's `hide_indicators` (sent before every
+capture too), at once on Stop or when the tab leaves its group, and 60 s after the last capture, even a failed one. An inaccessible page, navigation during capture, or deadline produces
 a failure. A discarded tab is reloaded in the background first. When Chrome refuses the attach
 (DevTools policy, another extension's frame in the page, an existing session) or the page is a PDF,
 a viewport capture selects the tab briefly, as 0.8 did; a clip or full-page capture fails.

@@ -50,26 +50,12 @@
 
     const style = document.createElement('style');
     style.id = 'pilot-agent-styles';
+    // Opacity only. Chrome paints an animated box-shadow again for every frame, here over the whole window, and the
+    // page under it dropped frames; the opacity of a layer already painted is the compositor's own work.
     style.textContent = `
       @keyframes pilot-pulse {
-        0% {
-          box-shadow: 
-            inset 0 0 10px ${PILOT_COLOR},
-            inset 0 0 20px ${PILOT_COLOR_LIGHT},
-            inset 0 0 30px ${PILOT_COLOR_FAINT};
-        }
-        50% {
-          box-shadow: 
-            inset 0 0 15px ${PILOT_COLOR},
-            inset 0 0 25px ${PILOT_COLOR_LIGHT},
-            inset 0 0 35px ${PILOT_COLOR_FAINT};
-        }
-        100% {
-          box-shadow: 
-            inset 0 0 10px ${PILOT_COLOR},
-            inset 0 0 20px ${PILOT_COLOR_LIGHT},
-            inset 0 0 30px ${PILOT_COLOR_FAINT};
-        }
+        0%, 100% { opacity: 0.7; }
+        50% { opacity: 1; }
       }
     `;
     document.head.appendChild(style);
@@ -91,12 +77,21 @@
       z-index: 2147483646;
       opacity: 0;
       transition: opacity 0.3s ease-in-out;
+    `;
+    // The glow itself, pulsing inside the border's own fade in and out.
+    const glow = document.createElement('div');
+    glow.style.cssText = `
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      will-change: opacity;
       animation: pilot-pulse 2s ease-in-out infinite;
       box-shadow: 
-        inset 0 0 10px ${PILOT_COLOR},
-        inset 0 0 20px ${PILOT_COLOR_LIGHT},
-        inset 0 0 30px ${PILOT_COLOR_FAINT};
+        inset 0 0 15px ${PILOT_COLOR},
+        inset 0 0 25px ${PILOT_COLOR_LIGHT},
+        inset 0 0 35px ${PILOT_COLOR_FAINT};
     `;
+    border.appendChild(glow);
     return own(border);
   }
 
@@ -254,6 +249,9 @@
   function highlightElement(refId, duration = 1000) {
     const element = window.__pilotGetElement?.(refId);
     if (!element) return;
+    // Before the frame is placed, not after: the click that follows finds the element in view and moves nothing, so
+    // the frame stays on it.
+    window.__pilotReveal?.(element);
 
     const rect = element.getBoundingClientRect();
     const highlight = own(document.createElement('div'));

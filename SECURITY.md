@@ -64,4 +64,7 @@ Stated here so a deviation is reportable as a bug rather than a design question:
 - Its `debugger` permission could do both, so its use is bounded here too: it
   sends no Chrome DevTools Protocol command other than `Page.getLayoutMetrics` and
   `Page.captureScreenshot`, only to the tab being captured, and only after a
-  scripting call confirms Foxl's site access to that page. Any other use is a bug.
+  scripting call confirms Foxl's site access to that page. Between the captures of one
+  task it stays attached to that tab and sends nothing; it detaches when the task ends, on
+  Stop Foxl, when the tab leaves Foxl's group, and a minute after the last capture at the
+  latest. Any other use is a bug.

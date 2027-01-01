@@ -52,6 +52,12 @@ const SHOP = `<!doctype html><title>Example Shop</title>
   }).observe(document.body, { childList: true });
 </script>`;
 
+// An app whose <body> is the scrolling box, and a page locked behind an open dialog.
+const APP = `<!doctype html><title>App</title><style>html { overflow: hidden; height: 100%; } body { margin: 0; height: 100vh; overflow: auto; }</style>
+<div style="height:3000px"></div><button id="last">Last row</button><script>window.place = () => document.body.scrollTop;</script>`;
+const LOCKED = `<!doctype html><title>Locked</title><style>body { margin: 0; overflow: hidden; }</style>
+<div style="height:3000px"></div><button onclick="window.hit = true">Behind the dialog</button>`;
+
 let ext;
 let page;
 let tabId;
@@ -65,7 +71,7 @@ const place = () => page.evaluate(() => window.place());
 const lastClicked = () => page.evaluate(() => window.clicked.at(-1));
 
 before(async () => {
-  ext = await launchExtension({ routes: { '/shop': (req, res) => html(res, SHOP) } });
+  ext = await launchExtension({ routes: { '/shop': (req, res) => html(res, SHOP), '/app': (req, res) => html(res, APP), '/locked': (req, res) => html(res, LOCKED) } });
   page = await ext.context.newPage();
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(`${ext.origin}/shop`);
@@ -115,6 +121,27 @@ test('1c. what is out of view is still brought into view: in the page, in a list
   assert.equal(r.success, true, JSON.stringify(r));
   const seen = await inView('Under the bar');
   assert.ok(seen.ok, `it stayed behind the bar: ${JSON.stringify(seen)}`);
+});
+
+test('1d. an app that scrolls its body is scrolled there, and a page locked behind a dialog stays', async () => {
+  const open = async (path, name) => {
+    const p = await ext.context.newPage();
+    await p.goto(`${ext.origin}${path}`);
+    const id = await ext.tabIdOf(p);
+    const read = await ext.command('get_accessibility_tree', id, { filter: 'all' });
+    const ref = new RegExp(`"${name}" \\[(ref_\\d+)\\]`).exec(read?.data?.pageContent ?? '')?.[1];
+    assert.ok(ref, JSON.stringify(read).slice(0, 500));
+    const r = await ext.command('click', id, { refId: ref });
+    assert.equal(r.success, true, JSON.stringify(r));
+    return p;
+  };
+  const app = await open('/app', 'Last row');
+  const last = await app.evaluate(() => ({ top: document.getElementById('last').getBoundingClientRect().top, height: innerHeight }));
+  assert.ok(last.top >= 0 && last.top < last.height, `the last row is not in view: ${JSON.stringify(last)}`);
+  const locked = await open('/locked', 'Behind the dialog');
+  assert.deepEqual(await locked.evaluate(() => [scrollY, window.hit]), [0, true]);
+  await app.close();
+  await locked.close();
 });
 
 test('2. the click\'s highlight frame is on the element it clicked', async () => {
