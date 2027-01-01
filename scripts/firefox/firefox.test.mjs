@@ -15,7 +15,7 @@ const html = (body, style = '') => (_req, res) => {
 };
 const sent = [];
 const routes = {
-  '/form': html('<form action="/done"><label>City <input name="city" id="city"></label><button>Search trains</button></form>'),
+  '/form': html('<form action="/done"><input name="city" aria-label="City"><button>Search trains</button></form>'),
   '/done': (req, res) => { sent.push(new URL(req.url, 'http://localhost').searchParams.get('city')); html('<h1>Trains found</h1>')(req, res); },
   // Green for the first 3000 px, blue for the 500 under them.
   '/tall': html('<div style="height:3000px;background:#00ff00"></div><div style="height:500px;background:#0000ff"></div>'),

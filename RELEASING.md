@@ -29,7 +29,7 @@ The same dispatch with `-f firefox=true` also signs `dist/firefox` and submits i
 
 The first submission creates the listing from [store/amo-metadata.json](store/amo-metadata.json). Ask Mozilla what it serves:
 `curl -s https://addons.mozilla.org/api/v5/addons/addon/extension@foxl.ai/ | jq .current_version.version`.
-Then turn the Firefox row on in foxl-ai/pilot (`foxl/shared/extension-browsers.ts`).
+Then put its address in Foxl Desktop (`foxl/apps/electron/extension-store.js`, `FIREFOX_STORE_URL`), which offers it from the next release.
 
 ## How the store step signs in
 
