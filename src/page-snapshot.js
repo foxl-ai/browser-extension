@@ -31,7 +31,7 @@ export async function getPageSnapshot(tabId, options = {}, filled = null) {
       return { ...tree, url: location.href, title: document.title };
     }, [{ filter, depth, filled }]);
   if (typeof page.pageContent !== 'string') {
-    throw new Error('Chrome returned no page snapshot.');
+    throw new Error('The browser returned no page snapshot.');
   }
   const allLines = page.pageContent.split('\n').filter((line) => line.trim());
   const lines = [];

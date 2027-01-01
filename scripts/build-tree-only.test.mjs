@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUILD_READS = ['manifest.json', 'sidepanel.html', 'options.html', 'LICENSE', 'NOTICE', 'icons', 'src', 'styles', 'scripts/build.mjs', 'scripts/store-manifest.mjs', 'package.json'];
+const BUILD_READS = ['manifest.json', 'sidepanel.html', 'options.html', 'LICENSE', 'NOTICE', 'icons', 'src', 'styles', 'scripts/build.mjs', 'scripts/store-manifest.mjs', 'scripts/firefox-manifest.mjs', 'package.json'];
 
 function copyOfTree() {
   const dir = mkdtempSync(join(tmpdir(), 'foxl-build-tree-'));

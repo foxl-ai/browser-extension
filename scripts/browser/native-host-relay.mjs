@@ -28,7 +28,9 @@ const modeFromFile = () => {
   try { return readFileSync(process.env.FOXL_HARNESS_BRIDGE_MODE_FILE || '', 'utf8').trim(); } catch { return ''; }
 };
 const MODE = modeFromFile() || process.env.FOXL_HARNESS_BRIDGE_MODE || 'relay';
-const CALLER = process.argv[2] || '';
+// Chrome starts a host with the caller's origin first. Firefox starts it with the manifest's path, then the add-on's id
+// (Firefox 156.0.1, NativeMessaging.sys.mjs: `arguments: [hostInfo.path, context.extension.id]`).
+const CALLER = (process.argv[2]?.endsWith('.json') ? process.argv[3] : process.argv[2]) || '';
 const LE = endianness() === 'LE';
 
 function write(value, done) {

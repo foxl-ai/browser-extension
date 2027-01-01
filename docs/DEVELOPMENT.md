@@ -203,12 +203,23 @@ Output:
 dist/
   foxl-browser-extension-<version>.zip
   foxl-browser-extension-latest.zip
+  foxl-browser-extension-firefox-<version>.zip
+  foxl-browser-extension-firefox-latest.zip
+  firefox/                 the Firefox build unpacked, for about:debugging, the linter and signing
   SHA256SUMS.txt
 ```
 
 Versioned and `latest` archives contain the same bytes. Entries have stable ordering and timestamps and use ZIP's stored mode, avoiding compression-version differences. CI builds twice and compares the hashes.
 
 README files and documentation artwork are outside the release allowlist.
+
+## The Firefox build
+
+Every file is the same but `manifest.json`, which [scripts/firefox-manifest.mjs](../scripts/firefox-manifest.mjs) makes from this one, with the source of each difference in its header. The code asks for a namespace before using it (`chrome.debugger`, `chrome.sidePanel`, `chrome.sidebarAction`), never for the browser's name.
+
+- **Connection.** The same native channel. Foxl Desktop's host manifest for Firefox names `extension@foxl.ai` in `allowed_extensions`; that id is permanent. Firefox says a missing host and a refused add-on with one sentence, "No such native application ...", and puts it on the port's `error`.
+- **Screenshots.** `tabs.captureTab` draws any tab and any rectangle of its document (`captureMethod: "capture-tab"`). The checks before and after are Chrome's.
+- **Tests.** `npm run test:firefox` loads `dist/firefox` in the real Firefox through geckodriver. It runs on Linux only (CI): a user's Firefox reads native hosts from one folder no profile can move.
 
 ## Compare a Chrome Web Store installation
 

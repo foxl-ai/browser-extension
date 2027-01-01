@@ -6,6 +6,18 @@ This extension has its own version line, independent of the Foxl Desktop release
 number. It used to ship inside the Foxl monorepo, where a script kept its manifest
 version pinned to the app's unified line; the split makes the two independent.
 
+## Unreleased
+
+### Added
+
+- **A Firefox build,** from the same source: Firefox 153 or newer. Foxl opens in Firefox's sidebar, works in
+  its own tab group, and connects through Foxl Desktop's browser connection, which needs a Foxl Desktop that
+  installs it for Firefox. Pictures of a background tab need no debugger there, so no bar appears.
+
+### Changed
+
+- Messages that named Chrome say "the browser" or "your browser" where Firefox shows them too.
+
 ## v0.14.3 - December 7, 2026
 
 ### Changed

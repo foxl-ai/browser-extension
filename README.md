@@ -83,9 +83,11 @@ The checkout can be loaded directly; no build or dependency installation is need
 git clone https://github.com/foxl-ai/browser-extension.git
 ```
 
-Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose the cloned `browser-extension` directory. Reload the extension from that page after changing its source.
+**Chrome and Edge:** open `chrome://extensions` (`edge://extensions`), turn on **Developer mode**, select **Load unpacked**, and choose the cloned `browser-extension` directory. Reload the extension from that page after changing its source.
 
-The extension targets Chrome. Other Chromium browsers may work, but these instructions and the store link are for Chrome.
+**Firefox (153 or newer):** run `node scripts/build.mjs`, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and pick `dist/firefox/manifest.json`. Firefox removes a temporary add-on when it quits.
+
+One source makes both builds; [scripts/firefox-manifest.mjs](scripts/firefox-manifest.mjs) lists every difference. Firefox has no `debugger` and no `sidePanel`, so its build asks for neither: the conversation is in Firefox's sidebar, and a background tab is captured with `tabs.captureTab`, with no bar.
 
 ## The ideas behind the extension
 

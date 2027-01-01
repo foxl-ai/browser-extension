@@ -15,6 +15,10 @@
  * It does NOT enforce the person's per-site extension access. Each capture therefore
  * checks access through scripting.executeScript, before attaching and before returning.
  * No arbitrary CDP command or page expression is accepted from the desktop.
+ *
+ * FIREFOX HAS NO DEBUGGER AND NEEDS NONE: `tabs.captureTab` draws any tab, selected or not, and any rectangle of its
+ * document, with no bar and without touching the person's tabs (`captureOwnTab`). It needs the sites' permission,
+ * which Firefox checks itself; the page is still read before and after, as for Chrome.
  */
 const queues = new Map();
 const CAPTURE_TIMEOUT_MS = 20_000;
@@ -62,7 +66,7 @@ function pngDimensions(data) {
   const header = Uint8Array.from(atob(data.slice(0, 44)), (c) => c.charCodeAt(0));
   const view = new DataView(header.buffer);
   if (view.getUint32(0) !== 0x89504e47 || view.getUint32(12) !== 0x49484452) {
-    throw new Error('Chrome did not return a PNG screenshot.');
+    throw new Error('The browser did not return a PNG screenshot.');
   }
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
@@ -134,6 +138,55 @@ async function captureVisible(tab, timers, deadline, select) {
   }
 }
 
+/** The rectangle to draw, in the viewport's own CSS pixels (a full page starts above and left of it), or a throw. */
+function captureRectangle(options, viewport, content) {
+  if (options.fullPage && options.clip) throw new Error('Choose fullPage or clip, not both.');
+  const clip = options.clip ?? { x: 0, y: 0, width: viewport.width, height: viewport.height };
+  if (!options.fullPage && (
+    ![clip.x, clip.y, clip.width, clip.height].every(Number.isFinite)
+    || clip.x < 0 || clip.y < 0 || clip.width <= 0 || clip.height <= 0
+    || clip.x + clip.width > viewport.width || clip.y + clip.height > viewport.height
+  )) throw new Error('clip must be a positive rectangle inside the viewport, in CSS pixels.');
+  const rect = options.fullPage ? { x: -viewport.pageX, y: -viewport.pageY, width: content.width, height: content.height } : clip;
+  if (rect.width > 16_384 || rect.height > 16_384 || rect.width * rect.height > 32_000_000) {
+    throw new Error('The screenshot is too large. Capture the viewport or a smaller clip.');
+  }
+  return rect;
+}
+
+/** Firefox: any tab, any rectangle of its document, by tabs.captureTab (header). */
+async function captureOwnTab(tab, options, timers, deadline, bounded) {
+  const measure = () => {
+    const root = document.scrollingElement ?? document.documentElement;
+    return {
+      url: location.href,
+      viewport: { width: innerWidth, height: innerHeight, pageX: scrollX, pageY: scrollY },
+      content: { width: root.scrollWidth, height: root.scrollHeight },
+    };
+  };
+  const before = await bounded(() => readAllowedPage(tab.id, measure));
+  const { viewport } = before;
+  const rect = captureRectangle(options, viewport, before.content);
+  const hidden = await hideOverlay(tab.id, deadline, timers, before.documentId);
+  try {
+    // extensionTypes.ImageDetails `rect`: "in CSS pixels, relative to the page". Left out, the visible viewport.
+    const whole = !options.fullPage && !options.clip;
+    const dataUrl = await bounded(() => chrome.tabs.captureTab(tab.id, {
+      format: 'png',
+      ...(whole ? {} : { rect: { x: viewport.pageX + rect.x, y: viewport.pageY + rect.y, width: rect.width, height: rect.height } }),
+    }));
+    const after = await bounded(() => readAllowedPage(tab.id, measure));
+    sameDocument(before, after);
+    return {
+      success: true, tabId: tab.id, documentId: before.documentId, captureMethod: 'capture-tab',
+      viewport: { width: viewport.width, height: viewport.height },
+      captureRect: rect, image: pngDimensions(dataUrl.slice(dataUrl.indexOf(',') + 1)), fullPage: !!options.fullPage, dataUrl,
+    };
+  } finally {
+    if (hidden) showOverlay(tab.id, before.documentId);
+  }
+}
+
 async function capture(tabId, options, deadline) {
   if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error('A target tab is required for a screenshot.');
   const target = { tabId };
@@ -163,9 +216,10 @@ async function capture(tabId, options, deadline) {
     // on Chrome 156). Say so at once; restoring the person's window is not ours to do.
     const win = await bounded(() => chrome.windows.get(tab.windowId));
     if (win.state === 'minimized') {
-      throw new Error("The tab's window is minimized, and Chrome draws nothing in a minimized window. Restore the window to take a screenshot.");
+      throw new Error("The tab's window is minimized, and the browser draws nothing in a minimized window. Restore the window to take a screenshot.");
     }
     if (tab.discarded) tab = await bounded(() => reloadDiscarded(tabId));
+    if (!chrome.debugger) return await captureOwnTab(tab, options, timers, deadline, bounded);
     const viewportOnly = !options.clip && !options.fullPage;
     if (tab.active && viewportOnly) return await bounded(() => captureVisible(tab, timers, deadline, false));
     before = await bounded(() => readAllowedPage(tabId));
@@ -205,19 +259,11 @@ async function capture(tabId, options, deadline) {
       attached = false;
       return await bounded(() => captureVisible(tab, timers, deadline, true));
     }
-    if (options.fullPage && options.clip) throw new Error('Choose fullPage or clip, not both.');
-    const clip = options.clip ?? { x: 0, y: 0, width: viewport.clientWidth, height: viewport.clientHeight };
-    if (!options.fullPage && (
-      ![clip.x, clip.y, clip.width, clip.height].every(Number.isFinite)
-      || clip.x < 0 || clip.y < 0 || clip.width <= 0 || clip.height <= 0
-      || clip.x + clip.width > viewport.clientWidth || clip.y + clip.height > viewport.clientHeight
-    )) throw new Error('clip must be a positive rectangle inside the viewport, in CSS pixels.');
-    const rect = options.fullPage
-      ? { x: -viewport.pageX, y: -viewport.pageY, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height }
-      : clip;
-    if (rect.width > 16_384 || rect.height > 16_384 || rect.width * rect.height > 32_000_000) {
-      throw new Error('The screenshot is too large. Capture the viewport or a smaller clip.');
-    }
+    const rect = captureRectangle(
+      options,
+      { width: viewport.clientWidth, height: viewport.clientHeight, pageX: viewport.pageX, pageY: viewport.pageY },
+      metrics.cssContentSize,
+    );
     // Hide only the overlay belonging to this extension in this document. Its own
     // deadline and self-restore cover an unresponsive page or a service-worker restart.
     hidden = await hideOverlay(tabId, deadline, timers, current.documentId);

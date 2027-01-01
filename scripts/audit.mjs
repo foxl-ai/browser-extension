@@ -16,6 +16,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { firefoxManifest } from './firefox-manifest.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
@@ -115,6 +116,13 @@ const PERMISSION_API = {
 };
 
 /*
+ * Firefox's own namespaces, with the manifest key of ITS build that grants each (scripts/firefox-manifest.mjs).
+ * Chrome's manifest has no such key and Chrome no such namespace: the code asks for it before using it.
+ */
+const firefox = JSON.parse(firefoxManifest(readFileSync(join(root, 'manifest.json'), 'utf8')));
+const FIREFOX_API = { sidebarAction: 'sidebar_action' };
+
+/*
  * Some permissions grant no callable API surface - they widen what other APIs may
  * touch (e.g. activeTab widens the tabs and captureVisibleTab APIs on a user
  * gesture). If one is ever added back, list it here with a reason so it is not
@@ -191,10 +199,15 @@ const usedNamespaces = new Set([...allSource.matchAll(/chrome\.([a-zA-Z]+)\./g)]
 // `permissions` is the API that asks for an optional permission; it needs none itself.
 // `windows` declares no permission (developer.chrome.com/docs/extensions/reference/api/windows);
 // only its tabs' url/title need `tabs`, and page-capture.js reads just the window state.
-const NEEDS_NO_PERMISSION = new Set(['runtime', 'commands', 'i18n', 'extension', 'permissions', 'windows']);
+// `action` is granted by the manifest's own `action` key.
+const NEEDS_NO_PERMISSION = new Set(['runtime', 'commands', 'i18n', 'extension', 'permissions', 'windows', 'action']);
 
 for (const ns of usedNamespaces) {
   if (NEEDS_NO_PERMISSION.has(ns)) continue;
+  if (FIREFOX_API[ns]) {
+    if (!firefox[FIREFOX_API[ns]]) fail(`chrome.${ns} is used but the Firefox manifest has no "${FIREFOX_API[ns]}"`);
+    continue;
+  }
   const perm = Object.entries(PERMISSION_API).find(([, api]) => api === ns)?.[0];
   if (!perm) {
     fail(`chrome.${ns} is used but this audit has no permission mapping for it - add it to PERMISSION_API or NEEDS_NO_PERMISSION`);

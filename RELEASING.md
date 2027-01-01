@@ -17,6 +17,20 @@ Afterwards, ask the store where the item stands (read-only):
 gh workflow run cws-status.yml --repo foxl-ai/browser-extension
 ```
 
+## Firefox
+
+The same dispatch with `-f firefox=true` also signs `dist/firefox` and submits it to addons.mozilla.org with Mozilla's own
+`web-ext sign --channel=listed`. It is off until the account exists, and with it on a missing key FAILS the job:
+
+1. Sign in at https://addons.mozilla.org/developers/ and accept the distribution agreement.
+2. Create API credentials at https://addons.mozilla.org/developers/addon/api/key/.
+3. Put them in this repository's `mozilla-addons` environment (`main` only):
+   `gh secret set AMO_API_KEY --env mozilla-addons --repo foxl-ai/browser-extension`, and `AMO_API_SECRET` the same way.
+
+The first submission creates the listing from [store/amo-metadata.json](store/amo-metadata.json). Ask Mozilla what it serves:
+`curl -s https://addons.mozilla.org/api/v5/addons/addon/extension@foxl.ai/ | jq .current_version.version`.
+Then put its address in Foxl Desktop (`foxl/apps/electron/extension-store.js`, `FIREFOX_STORE_URL`), which offers it from the next release.
+
 ## How the store step signs in
 
 - **Who:** the publisher's service account `foxl-cws-publisher@foxl-489707.iam.gserviceaccount.com`

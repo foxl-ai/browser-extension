@@ -24,6 +24,11 @@ on:
         type: choice
         default: 'true'
         options: ['false', 'true']
+      firefox:
+        description: 'Also sign and submit the Firefox build to addons.mozilla.org (RELEASING.md, "Firefox").'
+        type: choice
+        default: 'false'
+        options: ['false', 'true']
 
 permissions:
   contents: write # create the release and upload assets
@@ -128,6 +133,8 @@ jobs:
             --notes-file release-notes.md \
             "dist/foxl-browser-extension-$VERSION.zip" \
             "dist/foxl-browser-extension-latest.zip" \
+            "dist/foxl-browser-extension-firefox-$VERSION.zip" \
+            "dist/foxl-browser-extension-firefox-latest.zip" \
             "dist/SHA256SUMS.txt"
 
       # THE STORE UPLOAD AND SUBMIT, as the publisher's service account
@@ -192,3 +199,32 @@ jobs:
             echo "| store upload | $UPLOADED |"
             echo "| submitted for review | $SUBMITTED |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # FIREFOX, AS A JOB OF ITS OWN: it holds only Mozilla's key, and the Chrome job never runs web-ext. Mozilla's own
+  # tool signs and submits, so no wire constant of their API is ours to get wrong. It waits for the upload's
+  # validation, not for the review (--approval-timeout 0), and a missing key fails it: it runs only when asked for.
+  firefox:
+    needs: release
+    if: inputs.firefox == 'true'
+    runs-on: ubuntu-latest
+    environment: mozilla-addons
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build
+        run: node scripts/build.mjs
+
+      - name: Sign and submit to addons.mozilla.org
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_API_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${WEB_EXT_API_KEY:?missing from the mozilla-addons environment: RELEASING.md, Firefox}"
+          : "${WEB_EXT_API_SECRET:?missing from the mozilla-addons environment: RELEASING.md, Firefox}"
+          npx --yes web-ext@10.10.0 sign --no-input --no-config-discovery --channel=listed --approval-timeout=0 \
+            --source-dir=dist/firefox --artifacts-dir=dist/amo --amo-metadata=store/amo-metadata.json

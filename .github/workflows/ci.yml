@@ -85,3 +85,27 @@ jobs:
 
       - name: Page reads mark what they cut
         run: npm run test:browser
+
+  # The Firefox build in the real Firefox (scripts/firefox/harness.mjs): the runner image carries Firefox and
+  # geckodriver. Mozilla's own linter reads the same folder, which is what addons.mozilla.org runs on an upload.
+  firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install the test's devDependencies
+        run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --include=dev --no-audit --no-fund
+
+      - name: Firefox reads, types, presses and takes pictures
+        run: |
+          firefox --version
+          npm run test:firefox
+
+      - name: Mozilla's add-on linter
+        if: always()
+        run: npx --yes addons-linter@10.18.0 dist/firefox

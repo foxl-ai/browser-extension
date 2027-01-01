@@ -1,0 +1,19 @@
+{
+  "summary": {
+    "en-US": "Foxl reads pages, clicks, types and opens tabs for you, in the Firefox you already use. Requires Foxl Desktop on the same computer."
+  },
+  "homepage": {
+    "en-US": "https://foxl.ai"
+  },
+  "support_url": {
+    "en-US": "https://github.com/foxl-ai/browser-extension/issues"
+  },
+  "categories": [
+    "other"
+  ],
+  "requires_payment": false,
+  "version": {
+    "license": "Apache-2.0",
+    "approval_notes": "The add-on works with Foxl Desktop (https://foxl.ai), which it reaches through native messaging (host ai.foxl.browser_bridge, installed by the app). Without the app the sidebar says that Foxl Desktop is required. The source is the files themselves: nothing is minified or generated but manifest.json (scripts/firefox-manifest.mjs in https://github.com/foxl-ai/browser-extension)."
+  }
+}
