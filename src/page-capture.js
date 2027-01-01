@@ -271,7 +271,7 @@ async function capture(tabId, options, deadline) {
     // Hide only the overlay belonging to this extension in this document. Its own
     // deadline and self-restore cover an unresponsive page or a service-worker restart.
     hidden = await hideOverlay(tabId, deadline, timers, current.documentId);
-    const result = await bounded(() => chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
+    const take = () => chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
       format: 'png',
       fromSurface: true,
       captureBeyondViewport: !!options.fullPage,
@@ -280,7 +280,10 @@ async function capture(tabId, options, deadline) {
       // the actual PNG dimensions and this CSS rectangle.
       clip: { x: viewport.pageX + rect.x, y: viewport.pageY + rect.y,
         width: rect.width, height: rect.height, scale: 1 },
-    }));
+    });
+    // Chrome sometimes answers the first picture after an attach with "Unable to capture screenshot" (seen in CI with a
+    // real window, and not on the next run), while its bar is still resizing the tab. Asked once more when that is over.
+    const result = await bounded(() => take().catch(() => sleep(500).then(take)));
     const after = await bounded(() => readAllowedPage(tabId));
     sameDocument(current, after);
     if (!result?.data) throw new Error('Chrome returned no screenshot.');
