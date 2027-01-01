@@ -84,4 +84,5 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Page reads mark what they cut
-        run: npm run test:browser
+        # Under xvfb: one case opens a real window to measure the bar Chrome shows while the debugger is attached.
+        run: xvfb-run -a npm run test:browser

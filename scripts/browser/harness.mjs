@@ -140,13 +140,16 @@ function installHarnessHost({ profile, config, id, url, mode }) {
  * read its own install. `sockets` lists every `/extension` socket the harness accepted or refused, in order:
  * `{ paired, caller, refused }` (`caller` is the origin Chrome gave the bridge as its first argument).
  *
+ * `headed: true` opens a real window (a display is needed: xvfb in CI) with no emulated viewport, for what only Chrome's
+ * own window does, such as the bar it shows while a debugger is attached.
+ *
  * `expectHello: false` resolves without waiting for an announcement (`announced` is null), for a launch that must open
  * no channel. With a bridge installed, `nativeHostMode(mode)` changes what the NEXT bridge Chrome starts does,
  * `removeNativeHost()` deletes its manifest (Chrome then answers "Specified native messaging host not found."), and
  * `dropSockets()` closes every live `/extension` socket, as a desktop that quits does (a bridge exits with its socket).
  * `holdSockets()` refuses every new `/extension` socket until the function it returns is called, as no desktop running.
  */
-export async function launchExtension({ routes = {}, grant = [], refuseSocket = null, nativeHost = null, expectHello = !(refuseSocket && nativeHost !== 'relay') } = {}) {
+export async function launchExtension({ routes = {}, grant = [], refuseSocket = null, nativeHost = null, headed = false, expectHello = !(refuseSocket && nativeHost !== 'relay') } = {}) {
   let socket = null;
   let hello = null;
   let nextId = 1;
@@ -237,7 +240,8 @@ export async function launchExtension({ routes = {}, grant = [], refuseSocket = 
     }
     context = await chromium.launchPersistentContext(profile, {
       channel: 'chromium',
-      headless: true,
+      headless: !headed,
+      ...(headed ? { viewport: null } : {}),
       // Playwright turns Chrome's pop-up blocker off by default; a blocked pop-up is under test here.
       ignoreDefaultArgs: ['--disable-popup-blocking'],
       // No name resolves but localhost and 127.0.0.1 (the rules map an IP literal too, measured), so nothing a test
