@@ -6,6 +6,17 @@ This extension has its own version line, independent of the Foxl Desktop release
 number. It used to ship inside the Foxl monorepo, where a script kept its manifest
 version pinned to the app's unified line; the split makes the two independent.
 
+## v0.15.0 - January 1, 2027
+
+### Changed
+
+- **A saved sign-in goes in on sites that ask for your email and your password on two screens.** The
+  page reader now says when a box cannot be typed into (`readonly`, as it already said `disabled`) and
+  what the page itself calls each box (its `autocomplete` token). On a password screen whose email box
+  is filled and fixed, Foxl Desktop now types the password alone instead of spending the fill on the
+  box it cannot fill; and a screen that asks for the email alone is recognised as a sign-in's first
+  step. This needs an up-to-date Foxl Desktop (foxl-ai/pilot#11504).
+
 ## v0.14.3 - December 7, 2026
 
 ### Changed

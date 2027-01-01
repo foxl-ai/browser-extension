@@ -463,6 +463,16 @@
       if (element.getAttribute('placeholder')) {
         line += ` placeholder="${quoted(element.getAttribute('placeholder'))}"`;
       }
+      /*
+       * WHAT THE PAGE ITSELF CALLS THE FIELD (foxl-ai/pilot#11504): the WHATWG autocomplete token, for a field only. Foxl
+       * Desktop reads `username` to know a lone box is a sign-in's first step wherever it is, as it already does in its own
+       * browser, and a payment field is told from a sign-in's by `cc-*` here too. The attribute as the page wrote it, never
+       * a value.
+       */
+      if ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)
+        && element.getAttribute('autocomplete')) {
+        line += ` autocomplete="${quoted(element.getAttribute('autocomplete'))}"`;
+      }
       if ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
         && !['password', 'hidden', 'checkbox', 'radio', 'file', 'submit', 'button'].includes(element.type)) {
         if (filledBySignIn(element)) {
@@ -481,6 +491,10 @@
         line += ` checked=${element.checked}`;
       }
       if (element.disabled || element.getAttribute('aria-disabled') === 'true') line += ' disabled';
+      // A FIELD THAT CANNOT BE TYPED INTO, as `disabled` is (foxl-ai/pilot#11504): a fill is refused at one (`el.readOnly`
+      // below), so Foxl Desktop needs to know before it sends one. A password page whose email box is filled and read-only
+      // (id.paddle.com/password) then asks for the password alone, and the fill is not spent on the box it cannot fill.
+      if ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.readOnly) line += ' readonly';
       for (const state of ['expanded', 'selected', 'checked']) {
         const value = element.getAttribute(`aria-${state}`);
         if (value !== null) line += ` ${state}="${quoted(value)}"`;
