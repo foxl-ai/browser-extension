@@ -747,8 +747,17 @@
    * a clipped column), which the person then cannot put back. An element only such a box clips stays clipped: the
    * events are dispatched on the element itself, so the click still reaches it.
    *
-   * In view but behind something (a sticky header) is not in view: then it goes to the middle, as before.
+   * In view but behind a bar that stays while the page scrolls (a sticky header) is not in view: then it goes to the
+   * middle, unless that is behind it too (a dialog). Behind anything else (the label drawn over a checkbox, a picture
+   * over its link) it stays: that moves with it, so scrolling would uncover nothing.
    */
+  function behindBar(el, x, y) {
+    const hit = deepElementFromPoint(x, y);
+    for (let n = hit; n && !composedContains(n, el); n = n.assignedSlot || n.parentNode || n.host) {
+      if (n instanceof Element && /fixed|sticky/.test(window.getComputedStyle(n).position)) return !composedContains(el, hit);
+    }
+    return false;
+  }
   function reveal(el) {
     const shown = window.getComputedStyle(el).display === 'contents'
       ? [...el.children].find((child) => isVisible(child)) || el : el;
@@ -781,8 +790,9 @@
     const left = locked(page.overflowX) ? 0 : scrollNeeded(r.left, r.right, 0, width);
     let top = locked(page.overflowY) ? 0 : scrollNeeded(r.top, r.bottom, 0, height);
     if (!left && !top && !locked(page.overflowY)) {
-      const hit = deepElementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      if (hit && !composedContains(shown, hit) && !composedContains(hit, shown)) top = (r.top + r.bottom) / 2 - height / 2;
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      if (behindBar(shown, x, y) && !behindBar(shown, x, height / 2)) top = y - height / 2;
     }
     if (left || top) window.scrollBy({ left, top, behavior: 'instant' });
   }

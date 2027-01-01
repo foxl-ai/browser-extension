@@ -32,6 +32,8 @@ const SHOP = `<!doctype html><title>Example Shop</title>
   #slides button { position: absolute; top: 20px; width: 160px; height: 60px; }
   #list { position: absolute; top: 380px; left: 40px; width: 300px; height: 200px; overflow: auto; }
   #list button { display: block; height: 40px; width: 200px; }
+  #pick { position: absolute; top: 640px; left: 400px; width: 20px; height: 20px; }
+  #pick input, #pick span { position: absolute; inset: 0; margin: 0; width: 20px; height: 20px; background: #fff; }
   #far { position: absolute; top: 3000px; left: 60px; width: 200px; height: 40px; }
   #under { position: absolute; top: 1210px; left: 60px; width: 200px; height: 40px; }
 </style>
@@ -40,6 +42,7 @@ const SHOP = `<!doctype html><title>Example Shop</title>
 <div id="list">${Array.from({ length: 30 }, (_, i) => `<button>Option ${i + 1}</button>`).join('')}</div>
 <button id="under">Under the bar</button>
 <button id="far">Far below</button>
+<label id="pick"><input type="checkbox" aria-label="Free shipping"><span></span></label>
 <script>
   window.clicked = [];
   document.addEventListener('click', (e) => window.clicked.push(e.target.textContent), true);
@@ -90,6 +93,11 @@ test('1a. a click or typing on something already in view scrolls nothing', async
     assert.equal(await lastClicked(), name);
     assert.deepEqual(await place(), was, `the click on ${name} moved the page`);
   }
+  // A checkbox under the box the page draws for it, as most shops' filters are.
+  const picked = await ext.command('click', tabId, { refId: refOf('Free shipping') });
+  assert.equal(picked.success, true, JSON.stringify(picked));
+  assert.equal(await page.evaluate(() => document.querySelector('#pick input').checked), true);
+  assert.deepEqual(await place(), was, 'the click on the filter moved the page');
   const typed = await ext.command('type', tabId, { refId: refOf('Search the shop'), text: 'water' });
   assert.equal(typed.success, true, JSON.stringify(typed));
   assert.deepEqual(await place(), was, 'typing moved the page');
