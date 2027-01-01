@@ -57,7 +57,7 @@ const BLUE = '0,0,255';
 
 const ok = (answer) => { assert.equal(answer?.success, true, JSON.stringify(answer)?.slice(0, 600)); return answer; };
 const treeOf = async (ff, tabId) => ok(await ff.command('get_accessibility_tree', tabId, { filter: 'all' })).data.pageContent;
-const refOf = (tree, label) => new RegExp(`"${label}"[^\\n]*?\\[(ref_\\d+)\\]`).exec(tree)?.[1] ?? assert.fail(`no ${label} in ${tree}`);
+const refOf = (tree, role, label) => new RegExp(`${role} "${label}"[^\\n]*?\\[(ref_\\d+)\\]`).exec(tree)?.[1] ?? assert.fail(`no ${role} ${label} in ${tree}`);
 
 describe('with Foxl Desktop\'s bridge', () => {
   let ff;
@@ -74,9 +74,9 @@ describe('with Foxl Desktop\'s bridge', () => {
     const opened = ok(await ff.command('new_tab', undefined, { url: `${ff.origin}/form` }));
     assert.ok(Number.isInteger(opened.groupId) && opened.groupId >= 0, JSON.stringify(opened));
     let tree = await treeOf(ff, opened.tabId);
-    ok(await ff.command('type', opened.tabId, { refId: refOf(tree, 'City'), text: 'Busan' }));
+    ok(await ff.command('type', opened.tabId, { refId: refOf(tree, 'textbox', 'City'), text: 'Busan' }));
     tree = await treeOf(ff, opened.tabId);
-    ok(await ff.command('click', opened.tabId, { refId: refOf(tree, 'Search trains') }));
+    ok(await ff.command('click', opened.tabId, { refId: refOf(tree, 'button', 'Search trains') }));
     assert.match(await treeOf(ff, opened.tabId), /Trains found/);
     assert.deepEqual(sent, ['Busan']);
   });
