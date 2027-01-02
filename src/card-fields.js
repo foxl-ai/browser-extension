@@ -24,8 +24,13 @@
  *
  * NO WAITING: the documents are asked while Foxl's own border is taken off the page, which a screenshot waits for anyway. A
  * frame that has not answered by then is drawn as it is, unless it said before that a card is typed in it (`watchCards`):
- * only that one is waited for, FRAMES_MS at most, and not again while it stays stuck. Whatever fails here, the picture is
+ * only that one is waited for, HIDE_BY_MS at most, and not again while it stays stuck. Whatever fails here, the picture is
  * returned, with how many fields (`shownFields`) or frames (`unreadFrames`) it shows as they are.
+ *
+ * NOTHING STAYS HIDDEN. What a person typed and no longer sees, they take for lost. So a document that gets to the question
+ * after HIDE_BY_MS does not hide at all (a busy frame reads it long after the picture), one that hid too late for the picture
+ * is told to show its text at once, and every document shows it by itself HIDDEN_MS after it last heard of the picture, also
+ * when the service worker stopped. Text that came back too early is seen after the picture, and covered in it.
  *
  * NOT COVERED: text the page itself draws from what was typed (a card preview).
  */
@@ -43,10 +48,13 @@ const RULE = `${ON},${ON} *{transition:none!important}`
 
 /** A document that can answer does within a few ms. Counted from the question, so it is over before the border is gone; an answer that comes later still covers its fields. */
 const ANSWER_MS = 16;
-/** The tab's own document, whose border is waited for as long (page-capture.js `hideOverlay`). */
-const TOP_MS = 500;
-/** A frame that said a card is typed in it. */
-const FRAMES_MS = 500;
+/**
+ * From the question on: how long the tab's own document is waited for (its border is as long, page-capture.js `hideOverlay`)
+ * and a frame that said a card is typed in it, and so how late a document may still hide its text.
+ */
+const HIDE_BY_MS = 500;
+/** How long a document keeps its text hidden without hearing of the picture again. */
+const HIDDEN_MS = 1_000;
 /** How long a hidden field may take to be drawn so before it is covered in the picture instead. */
 const SEEN_MS = 250;
 /** In the background, where nothing is drawn by itself: pictures nobody gets, which make the frames draw. */
@@ -59,10 +67,10 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 /*
  * Runs in each document, in the extension's own world, where the page cannot reach it. Self-contained: Chrome sends its
  * source. `watch` says whether a card is typed here and tells when one is, `mark` hides the fields, `seen` says whether
- * they were drawn so, `places` where the ones that show are (all of them with `every`), `clear` puts everything back. That
- * also happens by itself after `ttlMs`, so a stopped service worker leaves no field blank.
+ * they were drawn so and keeps them hidden, `places` where the ones that show are (all of them with `every`), `clear` puts
+ * everything back. `hideBy` is a time of day: after it `mark` only answers. `hiddenMs`: without another call the text comes back.
  */
-function cardFields({ phase, mark, rule, refs = [], reread, ttlMs, token, every }) {
+function cardFields({ phase, mark, rule, refs = [], reread, hideBy, hiddenMs, token, every }) {
   if (phase === 'watch' && window.__foxlCardWatch) return null;
   const roots = [];
   const inner = (el) => {
@@ -96,6 +104,7 @@ function cardFields({ phase, mark, rule, refs = [], reread, ttlMs, token, every 
   if (phase === 'clear') { clear(); return {}; }
   if (phase === 'seen') {
     const now = window.__foxlHiddenText;
+    if (now) { clearTimeout(now.timer); now.timer = setTimeout(clear, hiddenMs); }
     return { seen: !now || now.frames >= 2, out: !now || [...now.inView].every(([el, inView]) => inView === false || !el.getClientRects().length) };
   }
 
@@ -173,10 +182,10 @@ function cardFields({ phase, mark, rule, refs = [], reread, ttlMs, token, every 
     clear();
     if (!held.length && window.__foxlCardWatch) window.__foxlCardWatch.told = false; // it is told again when one is typed
     answer = { fields: held.length, gone, frames: window.length, top: window === window.top };
-    if (held.length && !(reread && gone.length)) {
+    if (held.length && !(reread && gone.length) && Date.now() <= hideBy) {
       const now = { frames: 0, inView: new Map(held.map((el) => [el, null])), inline: new Map() };
       window.__foxlHiddenText = now;
-      now.timer = setTimeout(clear, ttlMs);
+      now.timer = setTimeout(clear, hiddenMs);
       for (const el of held) el.setAttribute(mark, getComputedStyle(el).backgroundClip.includes('text') ? 'clip' : '');
       for (const root of new Set(held.map((el) => el.getRootNode()))) try {
         const sheet = new CSSStyleSheet();
@@ -197,13 +206,36 @@ function cardFields({ phase, mark, rule, refs = [], reread, ttlMs, token, every 
     }
   } else {
     // `places`: boxes in this document's own view, where this document stands among its parent's frames, and where its own frames are.
-    const boxOf = (el) => { const at = el.getBoundingClientRect(); return { x: at.left, y: at.top, width: at.width, height: at.height }; };
+    // Only what is to be seen of each: a box around it that scrolls or cuts leaves the rest out, and what stands there is not its own.
+    const cut = (box, left, top, right, bottom) => {
+      const x = Math.max(box.x, left), y = Math.max(box.y, top);
+      return { x, y, width: Math.min(box.x + box.width, right) - x, height: Math.min(box.y + box.height, bottom) - y };
+    };
+    const boxOf = (el) => {
+      const at = el.getBoundingClientRect();
+      let box = { x: at.left, y: at.top, width: at.width, height: at.height };
+      let { position } = getComputedStyle(el);
+      for (let around = el; (around = around.assignedSlot ?? around.parentElement ?? around.getRootNode().host);) {
+        // The view does what these two ask for.
+        if (around === document.body || around === document.documentElement) break;
+        const style = getComputedStyle(around);
+        // A box that is not the one an element is placed in does not cut it (CSS Overflow, CSS Positioned Layout).
+        const holds = style.transform !== 'none' || style.filter !== 'none' || style.perspective !== 'none' || /paint|layout|strict|content/.test(style.contain) || (position !== 'fixed' && (position !== 'absolute' || style.position !== 'static'));
+        if (!holds) continue;
+        if (style.display !== 'contents' && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
+          const edge = around.getBoundingClientRect(), left = edge.left + around.clientLeft, top = edge.top + around.clientTop;
+          box = cut(box, left, top, left + around.clientWidth, top + around.clientHeight);
+        }
+        position = style.position;
+      }
+      return window === window.top ? box : cut(box, 0, 0, innerWidth, innerHeight);
+    };
     const path = [];
     for (let w = window; w !== w.parent; w = w.parent) { let i = 0; while (i < w.parent.length && w.parent[i] !== w) i++; path.unshift(i); }
     const inside = {};
     for (const el of everywhere('iframe,frame')) for (let i = 0; i < window.length; i++) if (window[i] === el.contentWindow) {
       const at = el.getBoundingClientRect(), style = getComputedStyle(el);
-      inside[i] = { x: at.left + el.clientLeft + parseFloat(style.paddingLeft), y: at.top + el.clientTop + parseFloat(style.paddingTop) };
+      inside[i] = { x: at.left + el.clientLeft + parseFloat(style.paddingLeft), y: at.top + el.clientTop + parseFloat(style.paddingTop), view: boxOf(el) };
     }
     answer = { boxes: held.filter((el) => every || shows(el)).map(boxOf).filter((b) => b.width > 0 && b.height > 0), path, inside };
   }
@@ -213,7 +245,7 @@ function cardFields({ phase, mark, rule, refs = [], reread, ttlMs, token, every 
 }
 
 const inject = (target, details) => chrome.scripting.executeScript({
-  target, injectImmediately: true, func: cardFields, args: [{ ...details, mark: MARK, rule: RULE }],
+  target, injectImmediately: true, func: cardFields, args: [{ ...details, mark: MARK, rule: RULE, hiddenMs: HIDDEN_MS }],
 });
 
 /** One document's answer, or null: it went away, or did not answer in time. */
@@ -256,6 +288,12 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => { typed.delete(tabId); });
 
+/** What of a box is inside another. */
+const within = (box, view) => {
+  const x = Math.max(box.x, view.x), y = Math.max(box.y, view.y);
+  return { x, y, width: Math.min(box.x + box.width, view.x + view.width) - x, height: Math.min(box.y + box.height, view.y + view.height) - y };
+};
+
 /** A PNG with these boxes of it filled, or null. In its own pixels. */
 async function cover(base64, boxes) {
   try {
@@ -263,7 +301,7 @@ async function cover(base64, boxes) {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
     context.drawImage(bitmap, 0, 0);
     context.fillStyle = '#d0d0d0';
-    for (const b of boxes) context.fillRect(Math.floor(b.x), Math.floor(b.y), Math.ceil(b.width) + 1, Math.ceil(b.height) + 1);
+    for (const b of boxes) { const x = Math.floor(b.x), y = Math.floor(b.y); context.fillRect(x, y, Math.ceil(b.x + b.width) - x, Math.ceil(b.y + b.height) - y); }
     const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
     let text = '';
     for (let i = 0; i < bytes.length; i += 32_768) text += String.fromCharCode(...bytes.subarray(i, i + 32_768));
@@ -284,7 +322,7 @@ const AS_IT_IS = { ready: async () => null, finish: async (base64) => ({ base64,
  *                          `rect` is what it shows, in the page's view.
  *   end()                  everything is shown again.
  */
-export function hideCards(tabId, { hideFields, reread = false }, deadline) {
+export function hideCards(tabId, { hideFields, reread = false }) {
   if (!Array.isArray(hideFields)) return AS_IT_IS;
   const refs = [...new Set(hideFields.filter((r) => typeof r === 'string' && /^ref_\d+$/.test(r)))].slice(0, REFS_MAX);
   const token = crypto.randomUUID();
@@ -294,6 +332,7 @@ export function hideCards(tabId, { hideFields, reread = false }, deadline) {
   let top = false;
   let settled = false;
   let ready = false;
+  let ended = false;
   let waitedFor = 0;
   const note = (documentId, frameId, answer) => {
     if (!documentId || !answer || answers.has(documentId)) return;
@@ -303,9 +342,11 @@ export function hideCards(tabId, { hideFields, reread = false }, deadline) {
     if (frameId === 0) top = true;
     // Too late to be drawn hidden: covered.
     if (ready && answer.fields) doubtful.add(documentId);
+    // The picture is over and nobody else tells it.
+    if (ended && answer.fields) askOne(tabId, documentId, { phase: 'clear' });
   };
   questions.set(token, note);
-  const question = inject({ tabId, allFrames: true }, { phase: 'mark', refs, reread, token, ttlMs: Math.max(1_000, deadline - asked + 1_000) })
+  const question = inject({ tabId, allFrames: true }, { phase: 'mark', refs, reread, token, hideBy: asked + HIDE_BY_MS })
     .then((results) => { for (const r of results) note(r.documentId, r.frameId, r.result); }, () => {})
     .then(() => { settled = true; });
   const expected = () => [...answers.values()].reduce((n, a) => n + a.frames, 1);
@@ -315,23 +356,23 @@ export function hideCards(tabId, { hideFields, reread = false }, deadline) {
 
   return {
     async ready(draw = null) {
-      await until(() => all() || (top && Date.now() >= asked + ANSWER_MS), asked + TOP_MS);
+      await until(() => all() || (top && Date.now() >= asked + ANSWER_MS), asked + HIDE_BY_MS);
       const silent = () => [...typed.get(tabId)?.values() ?? []].filter((id) => !answers.has(id) && !stuck.has(id));
-      if (!settled && silent().length) {
+      if (!settled && silent().length && Date.now() < asked + HIDE_BY_MS) {
         waitedFor = silent().length;
-        await until(() => settled || !silent().length, Date.now() + FRAMES_MS);
+        await until(() => settled || !silent().length, asked + HIDE_BY_MS);
         if (!settled) for (const id of silent()) stuck.add(id);
       }
       const gone = [...answers.values()].flatMap((a) => a.gone);
       if (reread && gone.length) return gone;
       // The tab's own document is drawn anew for the debugger's picture; another site's frame is not (header).
       const topId = [...answers].find(([, a]) => a.top)?.[0];
-      let left = withFields().filter((id) => !draw || id !== topId);
+      let left = withFields();
       for (let n = 0, end = Date.now() + SEEN_MS; left.length; n++) {
         const said = await Promise.all(left.map(async (id) => [id, await askOne(tabId, id, { phase: 'seen' })]));
         // Out of view: not in a picture of the view, and covered in one of the whole page.
-        for (const [id, a] of said) if (a && !a.seen && a.out) doubtful.add(id);
-        left = said.filter(([, a]) => !a?.seen && !a?.out).map(([id]) => id);
+        for (const [id, a] of said) if (a && !a.seen && a.out && !(draw && id === topId)) doubtful.add(id);
+        left = said.filter(([id, a]) => !a?.seen && !a?.out && !(draw && id === topId)).map(([id]) => id);
         if (!left.length || (draw ? n >= DRAWS_MAX : Date.now() >= end)) break;
         if (draw) await draw().catch(() => {}); else await sleep(8);
       }
@@ -352,9 +393,9 @@ export function hideCards(tabId, { hideFields, reread = false }, deadline) {
           said.hiddenFields += fields;
           if (!at) { if (doubtful.has(id)) shown += fields; continue; }
           if (!at.boxes.length) continue;
-          // Where its frame is, from each document around it.
-          let x = 0, y = 0, known = true;
-          for (let n = 0; n < at.path.length && known; n++) {
+          // Where its frame is, and what of it is to be seen, from each document around it, the nearest first.
+          let seen = at.boxes, known = true;
+          for (let n = at.path.length - 1; n >= 0 && known; n--) {
             const around = at.path.slice(0, n).join();
             let parent = [...places.values()].find((p) => p?.path.join() === around);
             if (!parent) for (const other of answers.keys()) if (!places.has(other)) {
@@ -362,12 +403,12 @@ export function hideCards(tabId, { hideFields, reread = false }, deadline) {
               if (places.get(other)?.path.join() === around) { parent = places.get(other); break; }
             }
             const frame = parent?.inside[at.path[n]];
-            if (frame) { x += frame.x; y += frame.y; } else known = false;
+            if (frame) seen = seen.map((b) => within({ ...b, x: b.x + frame.x, y: b.y + frame.y }, frame.view)).filter((b) => b.width > 0 && b.height > 0); else known = false;
           }
-          if (known) boxes.push(...at.boxes.map((b) => ({ ...b, x: b.x + x, y: b.y + y }))); else shown += at.boxes.length;
+          if (known) boxes.push(...seen); else shown += at.boxes.length;
         }
       }
-      const inPicture = boxes.filter((b) => b.x < rect.x + rect.width && b.y < rect.y + rect.height && b.x + b.width > rect.x && b.y + b.height > rect.y);
+      const inPicture = boxes.map((b) => within(b, rect)).filter((b) => b.width > 0 && b.height > 0);
       let picture = base64;
       if (inPicture.length) {
         const width = new DataView(Uint8Array.from(atob(base64.slice(0, 44)), (c) => c.charCodeAt(0)).buffer).getUint32(16);
@@ -382,6 +423,7 @@ export function hideCards(tabId, { hideFields, reread = false }, deadline) {
     },
 
     async end() {
+      ended = true;
       const close = () => { questions.delete(token); };
       if (settled) close(); else question.then(close);
       const ids = withFields();

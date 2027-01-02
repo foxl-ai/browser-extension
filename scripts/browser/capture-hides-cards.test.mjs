@@ -8,6 +8,9 @@
  * company's frame on another site, a closed shadow root, a page that draws the field anew while the picture is taken.
  * Where the text could not be drawn hidden, the field's box is covered in the picture (`coveredFields`) instead.
  *
+ * NOTHING STAYS HIDDEN: what the person typed is on their screen again within a second of the picture, or of the moment a
+ * busy page can draw at all, also when the service worker stops in the middle of it.
+ *
  * And what it must not cost: a picture is taken in every case one was before, nothing is waited for on a page with no card
  * (`waitedFor`, the frames a picture was held for: counted, since a machine's speed says little), and for a desktop that
  * does not know of hidden fields a screenshot is what it was.
@@ -64,6 +67,14 @@ const routes = {
   '/stuck-ad': send('text/html', (req) => page(`${TOTAL}${PAY}<iframe id="ad" style="width:80px;height:40px" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/busy-frame"></iframe>`, `<style>${STYLE}</style>`)),
   '/stuck-frame': send('text/html', page('<input id="number" name="cardNumber"><input id="code" name="payment[cvc]"><script>addEventListener("message", (e) => { const end = Date.now() + e.data; while (Date.now() < end); });</script>', '<link rel="stylesheet" href="/policy.css">')),
   '/framed-stuck': send('text/html', (req) => page(`${TOTAL}<iframe id="pay-frame" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/stuck-frame"></iframe>${PAY}`, `<style>${STYLE}</style>`)),
+  // Cut by the boxes around them, with something of the page's right under what is to be seen.
+  '/cut-low': send('text/html', (req) => page(`${TOTAL}${PAY}<div style="height:1600px"></div><div style="overflow:hidden;height:30px;position:relative"><iframe id="pay-frame" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/frame"></iframe></div><p id="under" style="margin:0;height:160px;background:#ffd">Delivery 3,000</p>`, `<style>${STYLE}</style>`)),
+  '/cut-field': send('text/html', page(`${TOTAL}<div id="box" style="overflow:auto;height:24px"><input id="number" autocomplete="cc-number"></div><p id="under" style="margin:0;height:60px;background:#ffd">Delivery 3,000</p>${PAY}<script>
+    const box = document.getElementById('box');
+    new MutationObserver((seen) => { if (!seen.some((m) => m.type === 'attributes' && m.target.isConnected && m.target.getAttribute(m.attributeName) !== null)) return;
+      const old = box.firstChild, fresh = document.createElement('input'); fresh.id = 'number'; fresh.setAttribute('autocomplete', 'cc-number'); fresh.value = old.value; old.replaceWith(fresh);
+    }).observe(box, { attributes: true, subtree: true });</script>`, `<style>${STYLE} body{line-height:1.2}</style>`)),
+  '/both': send('text/html', (req) => page(`${TOTAL}${FIELDS}<iframe id="pay-frame" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/stuck-frame"></iframe>${PAY}`, `<style>${STYLE}</style>`)),
   '/busy': send('text/html', (req) => page(`${TOTAL}${FIELDS}${PAY}<iframe id="ad" style="width:80px;height:40px" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/busy-frame"></iframe>`, `<style>${STYLE}</style>`)),
 };
 
@@ -415,5 +426,83 @@ test('a page with no card is pictured as it is, and nothing is put in it', async
   const shot = await picture(id);
   assert.equal(shot.hiddenFields, 0); assert.equal(await tab.evaluate(() => window.touched), 0);
   assert.ok(colours(shot.px, await tab.locator('#quantity').boundingBox().then((b) => ({ x: b.x + 6, y: b.y + 6, width: b.width - 12, height: b.height - 12 }))) > 1, 'what is typed is drawn');
+  await tab.close();
+});
+
+test('a field or a frame cut by the box around it: only what is to be seen of it is covered, never what stands under it', async () => {
+  const one = await open('/cut-field');
+  const shots = [];
+  for (const { number } of CARDS) { await one.tab.evaluate((v) => { document.getElementById('number').value = v; }, number); shots.push(await picture(one.id)); }
+  const box = await one.tab.locator('#box').boundingBox();
+  assert.equal(shots[0].coveredFields, 1); assert.equal(different(shots[0].px, shots[1].px), 0);
+  assert.equal(different(shots[0].px, shots[2].px, [{ ...box, x: box.x + 2, y: box.y + 2, width: box.width - 4, height: box.height - 4 }]), 0, 'nothing outside the box is covered');
+  await one.tab.close();
+
+  const two = await open('/cut-low');
+  const frame = two.tab.frames().find((f) => f.url().endsWith('/frame'));
+  await frame.waitForSelector('#code');
+  const whole = [];
+  for (const card of CARDS) { await type(frame, card); await two.tab.evaluate(() => scrollTo(0, 0)); await picture(two.id, { fullPage: true }); whole.push(await picture(two.id, { fullPage: true })); }
+  const view = await two.tab.locator('#pay-frame').evaluate((el) => { const r = el.parentElement.getBoundingClientRect(); return { x: r.x + 2, y: r.y + 2, width: r.width - 4, height: r.height - 4 }; });
+  assert.equal(different(whole[0].px, whole[1].px), 0); assert.equal(different(whole[0].px, whole[2].px, [view]), 0, 'nothing under the frame is covered');
+  assert.equal(whole[0].shownFields, undefined);
+  await two.tab.close();
+});
+
+/** How long any field of a document is without its text, from now on for `ms`, by the document's own clock. */
+const watchText = (where, ms) => where.evaluate((ms) => new Promise((done) => {
+  const from = performance.now(); let gone = 0, last = from, end = 0;
+  const look = () => {
+    const now = performance.now();
+    const blank = [...document.querySelectorAll('input')].some((el) => el.value && (getComputedStyle(el).webkitTextFillColor === 'rgba(0, 0, 0, 0)' || getComputedStyle(el).visibility === 'hidden'));
+    if (blank) { gone += now - last; end = now - from; } last = now;
+    if (now - from < ms) setTimeout(look, 10); else done({ gone: Math.round(gone), until: Math.round(end), blank });
+  };
+  look();
+}), ms);
+
+test('a payment frame that was busy through the picture: what is typed in it is on the screen again as soon as it is free, and stays', async () => {
+  const { tab, id } = await open('/framed-stuck');
+  const frame = () => tab.frames().find((f) => f.parentFrame());
+  await frame().waitForSelector('#code');
+  await ext.command('get_accessibility_tree', id, { filter: 'all' }, { hidesFields: true });
+  await type(frame(), CARDS[0]);
+  await picture(id);
+  for (const [ms, pictures] of [[450, 1], [520, 1], [700, 1], [1500, 1], [5000, 3]]) {
+    await pace();
+    await tab.evaluate((n) => document.getElementById('pay-frame').contentWindow.postMessage(n, '*'), ms);
+    await new Promise((r) => setTimeout(r, 30));
+    for (let i = 0; i < pictures; i++) await picture(id);
+    // Answers once the frame is free, behind everything it was asked meanwhile.
+    const seen = await watchText(frame(), 2_500);
+    console.log(`# a frame busy for ${ms} ms, ${pictures} picture(s): text gone ${seen.gone} ms, last at ${seen.until} ms after it was free`);
+    assert.equal(seen.blank, false); assert.ok(seen.until < 1_000, JSON.stringify(seen));
+    assert.doesNotMatch(await frame().evaluate(HTML), /data-foxl/);
+  }
+  await tab.close();
+});
+
+test('the service worker stops in the middle of a picture: what is typed is on the screen again by itself', async () => {
+  const { tab, id } = await open('/both');
+  const frame = () => tab.frames().find((f) => f.parentFrame());
+  await frame().waitForSelector('#code');
+  await ext.command('get_accessibility_tree', id, { filter: 'all' }, { hidesFields: true });
+  await type(tab, CARDS[0]); await type(frame(), CARDS[1]);
+  await picture(id);
+  const cdp = await ext.context.newCDPSession(tab);
+  const worker = (await cdp.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${ext.extensionId}/`));
+  assert.ok(worker);
+  await pace();
+  await tab.evaluate(() => document.getElementById('pay-frame').contentWindow.postMessage(450, '*'));
+  await new Promise((r) => setTimeout(r, 30));
+  // The picture waits for the busy frame, with the fields of the page itself hidden already.
+  const lost = ext.command('screenshot', id, { hideFields: [] }, { hidesFields: true }).then(() => 'answered', () => 'never answered');
+  await tab.waitForFunction(() => getComputedStyle(document.getElementById('number')).webkitTextFillColor === 'rgba(0, 0, 0, 0)', null, { polling: 5, timeout: 2_000 });
+  await cdp.send('Target.closeTarget', { targetId: worker.targetId });
+  const [own, framed] = await Promise.all([watchText(tab, 3_000), watchText(frame(), 3_000)]);
+  console.log(`# the worker stopped: the page's text back after ${own.until} ms, the frame's after ${framed.until} ms`);
+  for (const seen of [own, framed]) { assert.equal(seen.blank, false); assert.ok(seen.until < 2_000, JSON.stringify(seen)); }
+  for (const where of [tab, frame()]) assert.doesNotMatch(await where.evaluate(HTML), /data-foxl/);
+  assert.equal(await lost, 'never answered', 'the worker was stopped before it took the picture');
   await tab.close();
 });

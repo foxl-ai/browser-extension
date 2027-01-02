@@ -120,7 +120,7 @@ async function captureVisible(tab, timers, deadline, select, options) {
     await sleep(150);
   }
   let hidden = false;
-  const cards = hideCards(tab.id, options, deadline);
+  const cards = hideCards(tab.id, options);
   try {
     hidden = await hideOverlay(tab.id, deadline, timers);
     const gone = await cards.ready();
@@ -187,7 +187,7 @@ async function capture(tabId, options, deadline) {
       return await bounded(() => captureVisible(tab, timers, deadline, true, options));
     }
     let refused = null;
-    cards = hideCards(tabId, options, deadline);
+    cards = hideCards(tabId, options);
     await bounded(async () => {
       try { await chrome.debugger.attach(target, PROTOCOL_VERSION); } catch (err) { refused = err; return; }
       // An attach that finishes after a timeout must not leave a debugging session behind.
