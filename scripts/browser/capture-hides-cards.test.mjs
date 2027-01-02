@@ -1,0 +1,333 @@
+/**
+ * A PICTURE NEVER SHOWS A TYPED CARD NUMBER OR CODE (src/card-fields.js).
+ *
+ * Each page is pictured holding one made-up card, then another, then nothing. The three pictures are the same to the
+ * pixel: nothing of the card is in one, and nothing but the card is missing from it (the amount, the button and the
+ * fields' own boxes are drawn). Afterwards the page is as it was. The pages are the ones where hiding could fail without
+ * a word: a policy that refuses inline style, a page whose own rules are `!important` or animate the change, a payment
+ * company's frame on another site, a closed shadow root, a page that draws the field anew while the picture is taken.
+ *
+ * The real extension in Chromium (scripts/browser/harness.mjs), local fixture pages. Run: npm run test:browser.
+ * `FOXL_EXTENSION_DIR=<a 0.14.3 tree>` is the red run; `FOXL_PICTURES_DIR=<dir>` keeps every picture.
+ */
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
+import { launchExtension } from './harness.mjs';
+
+const CARDS = [
+  { number: '4000001234567899', code: '731', expiry: '12/27', sms: '482915' },
+  { number: '5105105105105100', code: '208', expiry: '03/31', sms: '690374' },
+  { number: '', code: '', expiry: '', sms: '' },
+];
+const send = (type, body, headers = {}) => (req, res) => { res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, ...headers }); res.end(typeof body === 'function' ? body(req) : body); };
+const page = (body, head = '') => `<!doctype html><title>Checkout</title>${head}<body>${body}</body>`;
+const STYLE = 'body{font:20px sans-serif;margin:24px} input,select{font-size:22px;width:340px;height:36px;margin:6px;border:2px solid;display:block} iframe{border:0;width:420px;height:170px;display:block}';
+const TOTAL = '<p id="total">Total 45,000</p>';
+const PAY = '<button id="pay" type="button">Pay now</button>';
+const FIELDS = '<input id="number" autocomplete="cc-number"><input id="code" autocomplete="section-a cc-csc"><input id="expiry" autocomplete="cc-exp"><input id="sms" autocomplete="one-time-code">';
+/** The page's own rules, as strong as a page can make them. */
+const LOUD = '#number#number#number{-webkit-text-fill-color:#c00!important;color:#c00!important;text-shadow:0 0 2px #c00!important;transition:all 3s!important} #code{background:linear-gradient(90deg,#00c,#0c0)!important;-webkit-background-clip:text!important} #expiry{text-decoration:underline!important}';
+
+const routes = {
+  '/plain': send('text/html', page(`${TOTAL}${FIELDS}${PAY}`, `<style>${STYLE}</style>`)),
+  '/autofill': send('text/html', page(`${TOTAL}<form><input id="holder" autocomplete="cc-name"><input id="number" autocomplete="cc-number"><input id="expiry" autocomplete="cc-exp"><input id="code" autocomplete="cc-csc">${PAY}</form>`, `<style>${STYLE} input:-webkit-autofill{-webkit-text-fill-color:#00c!important}</style>`)),
+  '/policy.css': send('text/css', STYLE + LOUD),
+  '/policy.js': send('text/javascript', "document.getElementById('sms').style.setProperty('-webkit-text-fill-color', '#090', 'important');"),
+  '/policy': send('text/html', page(`${TOTAL}${FIELDS}${PAY}<script src="/policy.js"></script>`, '<link rel="stylesheet" href="/policy.css">'),
+    { 'content-security-policy': "default-src 'none'; style-src 'self'; script-src 'self'" }),
+  // A company's own form, with no autocomplete token: the name of a field is the word itself.
+  '/frame': send('text/html', page('<input id="number" name="cardNumber"><input id="code" name="payment[cvc]">', '<link rel="stylesheet" href="/policy.css">'), { 'content-security-policy': "default-src 'none'; style-src 'self'" }),
+  '/framed': send('text/html', (req) => page(`${TOTAL}<iframe id="pay-frame" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/frame"></iframe>${PAY}`, `<style>${STYLE}</style>`)),
+  '/framed-low': send('text/html', (req) => page(`${TOTAL}${PAY}<div style="height:1600px"></div><iframe id="pay-frame" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/frame"></iframe>`, `<style>${STYLE}</style>`)),
+  '/srcdoc': send('text/html', page(`${TOTAL}<iframe id="pay-frame" srcdoc='<style>input{font-size:22px}</style><input id="number" autocomplete="cc-number"><input id="code" autocomplete="cc-csc">'></iframe>${PAY}`, `<style>${STYLE}</style>`)),
+  '/closed': send('text/html', page(`${TOTAL}<card-form></card-form>${PAY}<script>
+    customElements.define('card-form', class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: 'closed' }); root.innerHTML = '<input id="number" autocomplete="cc-number" style="font-size:22px">';
+      window.put = (v) => { root.getElementById('number').value = v; }; window.fillOf = () => getComputedStyle(root.getElementById('number')).webkitTextFillColor; } });</script>`, `<style>${STYLE}</style>`)),
+  // Words only the page's text says: what the desktop reads and names by ref.
+  '/worded': send('text/html', page(`${TOTAL}<table><tr><td>Security number on the back</td><td><input id="code" name="a1"></td></tr><tr><td>Quantity</td><td><input id="quantity" name="a2"></td></tr></table><div id="note" contenteditable style="min-height:30px;border:1px solid"></div>${PAY}`, `<style>${STYLE}</style>`)),
+  '/boxes': send('text/html', page(`${TOTAL}<input id="b1"><input id="b2"><input id="b3"><input id="b4">${PAY}`, `<style>${STYLE}</style>`)),
+  // Draws its field anew, holding the same number, whenever anything on it changes.
+  '/redraws': send('text/html', page(`${TOTAL}<div id="box"><input id="number" autocomplete="cc-number"></div>${PAY}<script>
+    const box = document.getElementById('box');
+    new MutationObserver((seen) => { if (!seen.some((m) => m.type === 'attributes' && m.target.isConnected && m.target.getAttribute(m.attributeName) !== null)) return;
+      const old = box.firstChild, fresh = document.createElement('input'); fresh.id = 'number'; fresh.setAttribute('autocomplete', 'cc-number'); fresh.value = old.value; old.replaceWith(fresh); window.redrawn = (window.redrawn || 0) + 1;
+    }).observe(box, { attributes: true, subtree: true });</script>`, `<style>${STYLE}</style>`)),
+  '/busy-frame': send('text/html', page('<p>Ad</p><script>addEventListener("message", () => { const end = Date.now() + 6000; while (Date.now() < end); });</script>')),
+  '/busy': send('text/html', (req) => page(`${TOTAL}${FIELDS}${PAY}<iframe id="ad" style="width:80px;height:40px" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/busy-frame"></iframe>`, `<style>${STYLE}</style>`)),
+};
+
+let ext;
+before(async () => { ext = await launchExtension({ routes }); }, { timeout: 60_000 });
+after(async () => { await ext?.close(); });
+
+/** A PNG as `{ width, height, at(x, y) -> 'r,g,b' , data }` (PNG specification, 8-bit RGB or RGBA, not interlaced). */
+function pixels(dataUrl) {
+  const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20), size = png[25] === 6 ? 4 : png[25] === 2 ? 3 : 0;
+  assert.ok(png[24] === 8 && size && png[28] === 0, 'an 8-bit RGB(A) PNG');
+  const parts = [];
+  for (let i = 8; i < png.length; i += 12 + png.readUInt32BE(i)) if (png.toString('latin1', i + 4, i + 8) === 'IDAT') parts.push(png.subarray(i + 8, i + 8 + png.readUInt32BE(i)));
+  const raw = inflateSync(Buffer.concat(parts)), row = width * size, data = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < row; x++) {
+    const a = x >= size ? data[y * row + x - size] : 0, b = y ? data[(y - 1) * row + x] : 0, c = x >= size && y ? data[(y - 1) * row + x - size] : 0;
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    const add = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][raw[y * (row + 1)]];
+    data[y * row + x] = (raw[y * (row + 1) + 1 + x] + add) & 255;
+  }
+  return { width, height, data, at: (x, y) => [...data.subarray(y * row + x * size, y * row + x * size + 3)].join() };
+}
+function different(a, b) {
+  if (a.width !== b.width || a.height !== b.height) return `sizes ${a.width}x${a.height} and ${b.width}x${b.height}`;
+  let n = 0, left = a.width, top = a.height, right = 0, bottom = 0;
+  for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) if (a.at(x, y) !== b.at(x, y)) { n++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  return n && `${n} pixels in ${left},${top} to ${right},${bottom}`;
+}
+/** How many colours the picture has inside a box of the page: one is nothing drawn. */
+function colours(shot, box) {
+  const seen = new Set();
+  for (let y = Math.ceil(box.y); y < box.y + box.height - 1; y++) for (let x = Math.ceil(box.x); x < box.x + box.width - 1; x++) seen.add(shot.at(x, y));
+  return seen.size;
+}
+
+let opened = 0;
+const open = async (path) => {
+  const tab = await ext.context.newPage();
+  await tab.goto(`${ext.origin}${path}?${++opened}`); // an address of its own: a tab is told by it (tabIdOf)
+  return { tab, id: await ext.tabIdOf(tab) };
+};
+/** Types a card where the page has the fields, as a person does, and leaves them. */
+async function type(where, card) {
+  for (const [key, value] of Object.entries(card)) {
+    const field = where.locator(`#${key}`);
+    if (!await field.count()) continue;
+    // Playwright empties a field with a key press, which a tab in the background does not get.
+    if (value) await field.fill(value); else await field.evaluate((el) => { el.value = ''; });
+    assert.equal(await field.inputValue(), value);
+  }
+  await where.locator('body').evaluate(() => document.activeElement?.blur());
+}
+let last = 0, taken = 0;
+/** Chrome takes two pictures of a window a second (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND). */
+const pace = () => new Promise((r) => setTimeout(r, last + 550 - Date.now()));
+async function take(id, params = {}) {
+  await pace();
+  try { return await ext.command('screenshot', id, params); } finally { last = Date.now(); }
+}
+async function picture(id, params = {}) {
+  const shot = await take(id, params);
+  assert.equal(shot.success, true, JSON.stringify({ ...shot, dataUrl: undefined }));
+  if (process.env.FOXL_PICTURES_DIR) writeFileSync(join(process.env.FOXL_PICTURES_DIR, `picture-${String(++taken).padStart(2, '0')}.png`), Buffer.from(shot.dataUrl.split(',')[1], 'base64'));
+  return { ...shot, px: pixels(shot.dataUrl) };
+}
+/** The page's own elements, without the border and the button Foxl draws on it between reads. */
+const HTML = () => [...document.querySelectorAll('p,input,#pay,table,iframe,card-form,#note')].map((el) => el.outerHTML).join('\n');
+const FILLS = () => [...document.querySelectorAll('input')].map((el) => [el.id, getComputedStyle(el).webkitTextFillColor, getComputedStyle(el).transitionProperty, el.value]);
+
+/** The three pictures are one, the amount and the button are in it, and the page is as it was. */
+async function threeAlike(tab, id, put, { params = {}, method, hidden, where = tab } = {}) {
+  const shots = [];
+  for (const card of CARDS) {
+    await put(card);
+    const was = [await where.evaluate(HTML), JSON.stringify(await where.evaluate(FILLS))];
+    let shot = await picture(id, params);
+    // Chromium left another site's frame out of a background picture once in some hundreds: nothing of it is drawn then.
+    const box = where === tab || colours(shot.px, await tab.locator('#pay-frame').boundingBox()) > 1;
+    if (!box) { console.log('# the frame was not drawn: taken again'); shot = await picture(id, params); }
+    if (method) assert.equal(shot.captureMethod, method);
+    assert.deepEqual([await where.evaluate(HTML), JSON.stringify(await where.evaluate(FILLS))], was, 'the page is as it was');
+    shots.push(shot);
+  }
+  const [one, two, none] = shots;
+  if (process.env.FOXL_PICTURES_DIR) console.log(`# ${tab.url()} ${JSON.stringify(shots.map(({ hiddenFields, captureMethod, unreadFrames, px }) => ({ hiddenFields, captureMethod, unreadFrames, w: px.width, h: px.height })))} values ${JSON.stringify(await where.evaluate(FILLS))} ${taken}`);
+  assert.equal(different(one.px, two.px), 0, 'two cards, one picture');
+  assert.equal(different(one.px, none.px), 0, 'only the characters are gone: the picture of the empty form');
+  const scale = one.px.width / one.captureRect.width;
+  for (const what of ['#total', '#pay']) {
+    const box = await tab.locator(what).boundingBox();
+    assert.ok(colours(one.px, { x: (box.x - one.captureRect.x) * scale, y: (box.y - one.captureRect.y) * scale, width: box.width * scale, height: box.height * scale }) > 1, `${what} is drawn`);
+  }
+  if (hidden !== undefined) { assert.equal(one.hiddenFields, hidden); assert.equal(none.hiddenFields, 0); }
+  return shots;
+}
+
+test('the build says a screenshot hides them', () => {
+  assert.ok(ext.announced.capabilities.includes('capture-hides-fields'), JSON.stringify(ext.announced));
+});
+
+test('the tab being looked at: two cards make one picture, and the amount and the button are in it', async () => {
+  const { tab, id } = await open('/plain');
+  await threeAlike(tab, id, (card) => type(tab, card), { method: 'visible-tab', hidden: 4 });
+  await tab.close();
+});
+
+test('a page whose policy refuses inline style, with !important rules of its own, a slow transition and text drawn as a cut-out', async () => {
+  const { tab, id } = await open('/policy');
+  const [shot] = await threeAlike(tab, id, (card) => type(tab, card), { method: 'visible-tab', hidden: 4 });
+  assert.equal(shot.unreadFrames, undefined);
+  await tab.close();
+});
+
+test('a card Chrome itself filled in (:autofill, whose look the browser sets)', async () => {
+  const { tab, id } = await open('/autofill');
+  const cdp = await ext.context.newCDPSession(tab);
+  await cdp.send('DOM.enable');
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#number' });
+  const { node } = await cdp.send('DOM.describeNode', { nodeId });
+  const shots = [];
+  for (const { number, code } of CARDS.slice(0, 2)) {
+    await tab.click('#number');
+    await cdp.send('Autofill.trigger', { fieldId: node.backendNodeId, card: { number, name: 'JANE ROE', expiryMonth: '12', expiryYear: '2031', cvc: code } });
+    await tab.waitForFunction((want) => document.getElementById('number').value.replace(/\D/g, '') === want, number);
+    assert.equal(await tab.evaluate(() => document.getElementById('number').matches(':autofill')), true);
+    await tab.locator('#total').click();
+    shots.push(await picture(id));
+  }
+  assert.equal(shots[0].hiddenFields, 3);
+  assert.equal(different(shots[0].px, shots[1].px), 0);
+  await tab.close();
+});
+
+test('a tab in the background: the view, the whole page and a part of it', async () => {
+  const { tab, id } = await open('/policy');
+  const other = await ext.context.newPage();
+  await other.bringToFront();
+  for (const params of [{}, { fullPage: true }, { clip: { x: 0, y: 0, width: 600, height: 500 } }]) {
+    await threeAlike(tab, id, (card) => type(tab, card), { params, method: 'cdp', hidden: 4 });
+  }
+  await other.close(); await tab.close();
+});
+
+test('a payment company\'s frame on another site, in the tab being looked at and in the background, with no field named', async () => {
+  const { tab, id } = await open('/framed');
+  const frame = tab.frames().find((f) => f.url().endsWith('/frame'));
+  assert.notEqual(new URL(frame.url()).hostname, new URL(tab.url()).hostname);
+  await frame.waitForSelector('#code');
+  const [shot] = await threeAlike(tab, id, (card) => type(frame, card), { method: 'visible-tab', hidden: 2, where: frame });
+  assert.equal(shot.unreadFrames, undefined);
+  const other = await ext.context.newPage();
+  await other.bringToFront();
+  // Again and again: the frame is drawn by a process of its own, in its own time.
+  for (let i = 0; i < 4; i++) for (const params of [{}, { fullPage: true }]) await threeAlike(tab, id, (card) => type(frame, card), { params, method: 'cdp', hidden: 2, where: frame });
+  await other.close(); await tab.close();
+});
+
+test('a payment frame below the view: a picture of the view is taken, and one of the whole page hides it', async () => {
+  const { tab, id } = await open('/framed-low');
+  const frame = tab.frames().find((f) => f.url().endsWith('/frame'));
+  await frame.waitForSelector('#code');
+  const shots = async (params) => { const all = []; for (const card of CARDS) { await type(frame, card); await tab.evaluate(() => scrollTo(0, 0)); all.push(await picture(id, params)); } return all; };
+  const view = await shots({});
+  assert.deepEqual(view.map((s) => s.captureMethod), ['visible-tab', 'visible-tab', 'visible-tab']);
+  for (const behind of [false, true]) {
+    const other = behind ? await ext.context.newPage() : null;
+    await other?.bringToFront();
+    for (const params of behind ? [{}, { fullPage: true }] : [{ fullPage: true }]) {
+      const was = await tab.evaluate(HTML), [one, two, none] = await shots(params);
+      assert.equal(await tab.evaluate(HTML), was); assert.equal(await tab.locator('#pay-frame').evaluate((el) => getComputedStyle(el).visibility), 'visible');
+      assert.equal(different(one.px, two.px), 0, JSON.stringify({ behind, params })); assert.equal(different(one.px, none.px), 0, JSON.stringify({ behind, params }));
+    }
+    await other?.close();
+  }
+  await tab.close();
+});
+
+test('a frame written in the page itself (srcdoc), and a closed shadow root', async () => {
+  const one = await open('/srcdoc');
+  const frame = one.tab.frames()[1];
+  await threeAlike(one.tab, one.id, (card) => type(frame, card), { hidden: 2, where: frame });
+  await one.tab.close();
+  const two = await open('/closed');
+  const fill = await two.tab.evaluate(() => window.fillOf());
+  await threeAlike(two.tab, two.id, (card) => two.tab.evaluate((v) => window.put(v), card.number), { hidden: 1 });
+  assert.equal(await two.tab.evaluate(() => window.fillOf()), fill);
+  await two.tab.close();
+});
+
+test('a number over four boxes nobody named', async () => {
+  const { tab, id } = await open('/boxes');
+  await threeAlike(tab, id, async ({ number }) => { for (let i = 0; i < 4; i++) await tab.fill(`#b${i + 1}`, number.slice(i * 4, i * 4 + 4)); await tab.locator('#b4').blur(); }, { hidden: 4 });
+  await tab.close();
+});
+
+test('a field only its page\'s words call a code is hidden when the desktop names it, and nothing else is', async () => {
+  const { tab, id } = await open('/worded');
+  const tree = (await ext.command('get_accessibility_tree', id, { filter: 'all' })).data.pageContent;
+  // In the page's order: the code, the quantity, the note.
+  const [code, , note] = [...tree.matchAll(/textbox[^\n]*\[(ref_\d+)\]/g)].map((m) => m[1]);
+  const shots = {};
+  for (const [name, values] of Object.entries({ a: ['731', '3'], b: ['208', '3'], c: ['731', '4'] })) {
+    await tab.fill('#code', values[0]); await tab.fill('#quantity', values[1]); await tab.fill('#note', `code ${values[0]}`); await tab.locator('#note').blur();
+    shots[name] = (await picture(id, { hideFields: [code, note] })).px;
+  }
+  assert.equal(different(shots.a, shots.b), 0, 'the code and the note are not in it');
+  assert.notEqual(different(shots.a, shots.c), 0, 'the quantity is');
+  await tab.close();
+});
+
+test('a field that cannot be hidden is never said to be: no picture, the reason, and the page as it was', async () => {
+  const { tab, id } = await open('/worded');
+  await ext.command('get_accessibility_tree', id, { filter: 'all' });
+  const was = await tab.evaluate(HTML);
+  const gone = await take(id, { hideFields: ['ref_9999'] });
+  assert.equal(gone.success, false); assert.deepEqual(gone.hideFieldsGone, ['ref_9999']); assert.match(gone.error, /not taken/); assert.equal(gone.dataUrl, undefined);
+  for (const hideFields of ['ref_1', [7], ['#code']]) {
+    const bad = await take(id, { hideFields });
+    assert.equal(bad.success, false, JSON.stringify(hideFields)); assert.match(bad.error, /hideFields must be/);
+  }
+  assert.equal(await tab.evaluate(HTML), was);
+  await tab.close();
+
+  const two = await open('/redraws');
+  await two.tab.fill('#number', CARDS[0].number);
+  const shot = await take(two.id);
+  assert.ok(await two.tab.evaluate(() => window.redrawn) > 0, 'the page drew its field anew');
+  assert.equal(shot.success, false, 'a picture with the card in it'); assert.match(shot.error, /could not|whatever is done/);
+  assert.equal(await two.tab.inputValue('#number'), CARDS[0].number);
+  assert.notEqual(await two.tab.evaluate(() => getComputedStyle(document.getElementById('number')).webkitTextFillColor), 'rgba(0, 0, 0, 0)');
+  await two.tab.close();
+});
+
+test('another tab is selected, or the page leaves, while the picture is taken: nothing stays hidden', async () => {
+  const { tab, id } = await open('/plain');
+  const other = await ext.context.newPage();
+  for (let i = 0; i < 4; i++) {
+    await tab.bringToFront(); await type(tab, CARDS[0]);
+    const was = JSON.stringify(await tab.evaluate(FILLS));
+    await pace();
+    await Promise.all([take(id), new Promise((r) => setTimeout(r, i * 20)).then(() => other.bringToFront())]);
+    assert.equal(JSON.stringify(await tab.evaluate(FILLS)), was); assert.doesNotMatch(await tab.evaluate(HTML), /data-foxl/);
+  }
+  await tab.bringToFront(); await type(tab, CARDS[0]);
+  await pace();
+  await Promise.all([take(id), tab.reload()]);
+  await type(tab, CARDS[1]);
+  assert.ok(JSON.parse(JSON.stringify(await tab.evaluate(FILLS))).every(([, fill]) => fill !== 'rgba(0, 0, 0, 0)'));
+  await other.close(); await tab.close();
+});
+
+test('a frame that does not answer holds a picture half a second, not its page, and the answer says so', async () => {
+  const { tab, id } = await open('/busy');
+  await type(tab, CARDS[0]);
+  await pace(); const free = Date.now(); await picture(id); const took = Date.now() - free;
+  await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage('work', '*'));
+  await new Promise((r) => setTimeout(r, 600));
+  const from = Date.now(), shot = await picture(id), ms = Date.now() - from;
+  console.log(`# a picture of a page with four card fields: ${took} ms; with a busy frame: ${ms} ms`);
+  assert.equal(shot.hiddenFields, 4); assert.equal(shot.unreadFrames, true);
+  assert.ok(ms < 3_000, `${ms} ms`);
+  await tab.close();
+});
+
+test('a page with no card is pictured as it is, and nothing is put in it', async () => {
+  const { tab, id } = await open('/worded');
+  await tab.evaluate(() => { window.touched = 0; new MutationObserver((m) => { window.touched += m.filter((x) => x.target.closest?.('table')).length; }).observe(document, { attributes: true, subtree: true }); });
+  await tab.fill('#quantity', '1234'); await tab.locator('#quantity').blur();
+  const shot = await picture(id);
+  assert.equal(shot.hiddenFields, 0); assert.equal(await tab.evaluate(() => window.touched), 0);
+  assert.ok(colours(shot.px, await tab.locator('#quantity').boundingBox().then((b) => ({ x: b.x + 6, y: b.y + 6, width: b.width - 12, height: b.height - 12 }))) > 1, 'what is typed is drawn');
+  await tab.close();
+});
