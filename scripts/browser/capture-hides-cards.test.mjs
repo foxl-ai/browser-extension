@@ -79,10 +79,12 @@ function pixels(dataUrl) {
   }
   return { width, height, data, at: (x, y) => [...data.subarray(y * row + x * size, y * row + x * size + 3)].join() };
 }
+/** How the two pictures differ, 0 for not at all. The debugger's bar makes the view lower while Chrome shows it, so the rows both have. */
 function different(a, b) {
-  if (a.width !== b.width || a.height !== b.height) return `sizes ${a.width}x${a.height} and ${b.width}x${b.height}`;
-  let n = 0, left = a.width, top = a.height, right = 0, bottom = 0;
-  for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) if (a.at(x, y) !== b.at(x, y)) { n++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  const height = Math.min(a.height, b.height);
+  if (a.width !== b.width || height < 400) return `sizes ${a.width}x${a.height} and ${b.width}x${b.height}`;
+  let n = 0, left = a.width, top = height, right = 0, bottom = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < a.width; x++) if (a.at(x, y) !== b.at(x, y)) { n++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
   return n && `${n} pixels in ${left},${top} to ${right},${bottom}`;
 }
 /** How many colours the picture has inside a box of the page: one is nothing drawn. */
