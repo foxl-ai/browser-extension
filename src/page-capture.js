@@ -15,7 +15,11 @@
  * It does NOT enforce the person's per-site extension access. Each capture therefore
  * checks access through scripting.executeScript, before attaching and before returning.
  * No arbitrary CDP command or page expression is accepted from the desktop.
+ *
+ * What a card's fields hold is hidden while the pixels are taken, on every path, for a desktop that asks (card-fields.js).
  */
+import { hideCards } from './card-fields.js';
+
 const queues = new Map();
 const CAPTURE_TIMEOUT_MS = 20_000;
 // A new background renderer can take more than two seconds on a busy desktop.
@@ -87,6 +91,9 @@ function showOverlay(tabId, documentId) {
     documentId ? { documentId } : { frameId: 0 }).catch(() => {});
 }
 
+/** No picture yet: fields the desktop named were drawn anew, and it asked to read the page first (card-fields.js `ready`). */
+const readAgain = (hideFieldsGone) => ({ success: false, hideFieldsGone, error: 'The form was drawn anew. Read the page again, then take the screenshot.' });
+
 /** A discarded tab is reloaded in the background (0.8.1 reloaded it by selecting it). */
 async function reloadDiscarded(tabId) {
   const loaded = new Promise((resolve) => {
@@ -105,7 +112,7 @@ async function reloadDiscarded(tabId) {
  * enforces the site-access grant itself. `select` first selects the tab and restores the
  * previous one afterwards (0.8.1's withActiveTab), only for the fallbacks named above.
  */
-async function captureVisible(tab, timers, deadline, select) {
+async function captureVisible(tab, timers, deadline, select, options) {
   let previous = null;
   if (select) {
     [previous] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -113,8 +120,11 @@ async function captureVisible(tab, timers, deadline, select) {
     await sleep(150);
   }
   let hidden = false;
+  const cards = hideCards(tab.id, options);
   try {
     hidden = await hideOverlay(tab.id, deadline, timers);
+    const gone = await cards.ready();
+    if (gone) return readAgain(gone);
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     const now = await chrome.tabs.get(tab.id);
     if (!now.active || now.windowId !== tab.windowId) {
@@ -122,13 +132,15 @@ async function captureVisible(tab, timers, deadline, select) {
     }
     const page = await readAllowedPage(tab.id);
     const viewport = { width: page.viewport.width, height: page.viewport.height };
+    const { base64, said } = await cards.finish(dataUrl.slice(dataUrl.indexOf(',') + 1), { x: 0, y: 0, ...viewport });
     return {
       success: true, tabId: tab.id, documentId: page.documentId,
       captureMethod: select ? 'select-tab' : 'visible-tab',
       viewport, captureRect: { x: 0, y: 0, ...viewport },
-      image: pngDimensions(dataUrl.slice(dataUrl.indexOf(',') + 1)), fullPage: false, dataUrl,
+      image: pngDimensions(base64), fullPage: false, dataUrl: `data:image/png;base64,${base64}`, ...said,
     };
   } finally {
+    await cards.end();
     if (hidden) showOverlay(tab.id);
     if (previous?.id && previous.id !== tab.id) await chrome.tabs.update(previous.id, { active: true }).catch(() => {});
   }
@@ -141,6 +153,7 @@ async function capture(tabId, options, deadline) {
   let attached = false;
   let finished = false;
   let hidden = false;
+  let cards = null;
   const timers = new Set();
   const bounded = async (operation) => {
     const remaining = deadline - Date.now();
@@ -167,13 +180,14 @@ async function capture(tabId, options, deadline) {
     }
     if (tab.discarded) tab = await bounded(() => reloadDiscarded(tabId));
     const viewportOnly = !options.clip && !options.fullPage;
-    if (tab.active && viewportOnly) return await bounded(() => captureVisible(tab, timers, deadline, false));
+    if (tab.active && viewportOnly) return await bounded(() => captureVisible(tab, timers, deadline, false, options));
     before = await bounded(() => readAllowedPage(tabId));
     // Chrome draws no PDF in a background tab: the debugger returns the viewer's empty grey.
     if (before.contentType === 'application/pdf' && viewportOnly) {
-      return await bounded(() => captureVisible(tab, timers, deadline, true));
+      return await bounded(() => captureVisible(tab, timers, deadline, true, options));
     }
     let refused = null;
+    cards = hideCards(tabId, options);
     await bounded(async () => {
       try { await chrome.debugger.attach(target, PROTOCOL_VERSION); } catch (err) { refused = err; return; }
       // An attach that finishes after a timeout must not leave a debugging session behind.
@@ -182,7 +196,7 @@ async function capture(tabId, options, deadline) {
     });
     if (refused) {
       if (!viewportOnly) throw refused;
-      return await bounded(() => captureVisible(tab, timers, deadline, true));
+      return await bounded(() => captureVisible(tab, timers, deadline, true, options));
     }
     const current = await bounded(() => readAllowedPage(tabId));
     sameDocument(before, current);
@@ -203,7 +217,7 @@ async function capture(tabId, options, deadline) {
       }
       await chrome.debugger.detach(target).catch(() => {});
       attached = false;
-      return await bounded(() => captureVisible(tab, timers, deadline, true));
+      return await bounded(() => captureVisible(tab, timers, deadline, true, options));
     }
     if (options.fullPage && options.clip) throw new Error('Choose fullPage or clip, not both.');
     const clip = options.clip ?? { x: 0, y: 0, width: viewport.clientWidth, height: viewport.clientHeight };
@@ -221,7 +235,7 @@ async function capture(tabId, options, deadline) {
     // Hide only the overlay belonging to this extension in this document. Its own
     // deadline and self-restore cover an unresponsive page or a service-worker restart.
     hidden = await hideOverlay(tabId, deadline, timers, current.documentId);
-    const result = await bounded(() => chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
+    const take = () => chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
       format: 'png',
       fromSurface: true,
       captureBeyondViewport: !!options.fullPage,
@@ -230,19 +244,24 @@ async function capture(tabId, options, deadline) {
       // the actual PNG dimensions and this CSS rectangle.
       clip: { x: viewport.pageX + rect.x, y: viewport.pageY + rect.y,
         width: rect.width, height: rect.height, scale: 1 },
-    }));
+    });
+    const gone = await bounded(() => cards.ready(take));
+    if (gone) return readAgain(gone);
+    const result = await bounded(take);
     const after = await bounded(() => readAllowedPage(tabId));
     sameDocument(current, after);
     if (!result?.data) throw new Error('Chrome returned no screenshot.');
+    const { base64, said } = await bounded(() => cards.finish(result.data, rect));
     return {
       success: true, tabId, documentId: current.documentId, captureMethod: 'cdp',
       viewport: { width: viewport.clientWidth, height: viewport.clientHeight },
-      captureRect: rect, image: pngDimensions(result.data), fullPage: !!options.fullPage,
-      dataUrl: `data:image/png;base64,${result.data}`,
+      captureRect: rect, image: pngDimensions(base64), fullPage: !!options.fullPage,
+      dataUrl: `data:image/png;base64,${base64}`, ...said,
     };
   } finally {
     finished = true;
     for (const timer of timers) clearTimeout(timer);
+    await cards?.end();
     if (hidden) showOverlay(tabId, before.documentId);
     if (attached) await chrome.debugger.detach(target).catch(() => {});
   }
