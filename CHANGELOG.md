@@ -16,6 +16,12 @@ version pinned to the app's unified line; the split makes the two independent.
   allowed it, Chrome takes it back with this update. The update installs without a prompt. With a Foxl
   Desktop from before this change, Foxl goes by the page and the file itself.
 
+### Changed
+
+- **When Foxl Desktop has to set up its connection to this browser again, the side panel says so,**
+  and it is done within a minute with nothing to press. The button in Foxl Desktop's settings is named
+  only for when that did not help.
+
 ## v0.14.3 - December 7, 2026
 
 ### Changed

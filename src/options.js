@@ -122,7 +122,7 @@ async function checkConnection() {
 function updateStatus(connected, serverUrl, peer) {
   statusDot.classList.toggle('connected', connected);
   if (peer?.desktopRequiresBridge) {
-    statusText.textContent = 'Foxl Desktop needs the verified browser connection: in Foxl Desktop, open Settings > Web Access and choose Reinstall browser connection';
+    statusText.textContent = 'Foxl Desktop is setting up its connection to this browser, which takes up to a minute. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection';
     statusText.removeAttribute('title');
   } else if (connected && peer?.transport === 'native') {
     statusText.textContent = 'Connected to Foxl Desktop';
@@ -201,7 +201,7 @@ testButton.addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'CONNECT_TO_SERVER' });
     const connected = await checkConnection();
     showMessage(connected ? 'Connected to Foxl Desktop.'
-      : desktopRequiresBridge ? 'In Foxl Desktop, open Settings > Web Access and choose Reinstall browser connection.'
+      : desktopRequiresBridge ? 'Foxl Desktop is setting up the connection. Check again in a minute.'
         : 'Open Foxl Desktop and try again.', connected ? 'success' : 'error');
   } catch (err) {
     showMessage('Failed to connect: ' + err.message, 'error');

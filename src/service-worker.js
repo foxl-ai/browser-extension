@@ -635,7 +635,7 @@ async function openWebSocketTransport() {
           desktopRequiresBridge = true;
           nativeUnavailableReason = `Foxl Desktop requires the verified browser connection and Chrome could not start it (${nativeUnavailableReason || 'no answer'})`;
           console.warn(`[Foxl] Desktop refused the socket: ${event.reason || 'pairing required'}.`
-            + ' In Foxl Desktop, Settings > Web Access, choose Reinstall browser connection.');
+            + ' Foxl Desktop sets its side up again by itself; an older one does it from Settings > Web Access, Reinstall browser connection.');
         }
         onTransportClosed('websocket', `${event.code}${event.reason ? ` ${event.reason}` : ''}`);
         resolve(false);
@@ -1240,7 +1240,7 @@ function nativeOnlyRefusal(action) {
     success: false,
     nothingWasDone: true,
     nativeOnly: true,
-    error: `${action} is answered only through Foxl Desktop's browser connection (Chrome's native messaging), not over the local socket this command came on, so nothing was done. In Foxl Desktop, Settings > Web Access, choose Reinstall browser connection.`,
+    error: `${action} is answered only through Foxl Desktop's browser connection (Chrome's native messaging), not over the local socket this command came on, so nothing was done.`,
   };
 }
 
