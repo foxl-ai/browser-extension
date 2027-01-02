@@ -10,6 +10,7 @@
 
 import { createInputQueue } from './input-queue.js';
 import { captureTabScreenshot, readAllowedPage } from './page-capture.js';
+import { watchCards } from './card-fields.js';
 import { getPageSnapshot, clearPageSnapshots } from './page-snapshot.js';
 import { loopbackServerUrl } from './server-url.js';
 import { isDesktopAddress, portOf } from './desktop-origin.js';
@@ -139,8 +140,10 @@ let focusedTabId = null; // The tab currently focused for agent operations
  * 0.12.1: a sign-in saved in Foxl Desktop is typed into the tab's own page (`fill-sign-in`, `fill_sign_in`).
  * 0.14.3: Foxl Desktop may list the person's other open tabs and adopt the one their own message names, through
  * native messaging only (`open-tabs`: `list_open_tabs`, `adopt_tab`; THE PERSON'S OWN OPEN TABS, below).
+ * A screenshot that carries `hideFields`, a list that may be empty, hides what the page's card fields and the fields in it hold
+ * (`capture-hides-fields`, card-fields.js). Without it a screenshot is what it always was.
  */
-const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'step-watch', 'fill-sign-in', 'open-tabs'];
+const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'step-watch', 'fill-sign-in', 'open-tabs', 'capture-hides-fields'];
 
 /*
  * WHERE FOXL LAST ACTED: the last time Foxl clicked, typed, pressed a key, chose an option or
@@ -1382,6 +1385,8 @@ async function executeBrowserCommand(command) {
   } finally {
     if (readFirst) beginActing(overlayTab);
     if (overlayTab != null) endActing(overlayTab);
+    // After the step, so it takes none of its time: which documents a card is typed in, for the next screenshot.
+    if (overlayTab != null && command.hidesFields === true) watchCards(overlayTab);
   }
 }
 
