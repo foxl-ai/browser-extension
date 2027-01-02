@@ -201,7 +201,7 @@ testButton.addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'CONNECT_TO_SERVER' });
     const connected = await checkConnection();
     showMessage(connected ? 'Connected to Foxl Desktop.'
-      : desktopRequiresBridge ? 'Foxl Desktop is setting up the connection. Check again in a minute.'
+      : desktopRequiresBridge ? 'Foxl Desktop is setting up the connection. Check again in a minute. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection.'
         : 'Open Foxl Desktop and try again.', connected ? 'success' : 'error');
   } catch (err) {
     showMessage('Failed to connect: ' + err.message, 'error');

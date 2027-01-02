@@ -53,7 +53,7 @@ test('the options page says Foxl Desktop is on it, and the button for when that 
   await page.locator('#testButton').click();
   const message = page.locator('#message');
   await message.waitFor({ state: 'visible', timeout: 15_000 });
-  assert.equal((await message.innerText()).trim(), 'Foxl Desktop is setting up the connection. Check again in a minute.');
+  assert.equal((await message.innerText()).trim(), 'Foxl Desktop is setting up the connection. Check again in a minute. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection.');
   await page.close();
 });
 
