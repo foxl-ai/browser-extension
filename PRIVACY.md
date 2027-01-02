@@ -5,7 +5,7 @@ services have their own policy at <https://foxl.ai/privacy>; that distinction
 matters here: the extension hands page data to its configured Foxl server, and the
 desktop app decides what context to send to the model or connected service.
 
-Last updated: December 7, 2026.
+Last updated: January 3, 2027.
 
 ## The short version
 
