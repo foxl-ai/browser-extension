@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { launchExtension } from './harness.mjs';
 
-const FIX = 'In Foxl Desktop, open Settings > Web Access and choose Reinstall browser connection';
+const FIX = 'Foxl Desktop is setting up its connection to this browser, which takes up to a minute. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection';
 let ext;
 let id;
 before(async () => {
@@ -44,20 +44,20 @@ test('the worker reports the refusal as the bridge being required, not as connec
   assert.equal(status.transport, null);
 });
 
-test('the options page says where to fix it, never "Connected"', async () => {
+test('the options page says Foxl Desktop is on it, and the button for when that did not help, never "Connected"', async () => {
   const page = await ext.context.newPage();
   await page.goto(`chrome-extension://${id}/options.html`);
   const text = await until(() => page.locator('#statusText').innerText(), (t) => t.includes('Reinstall browser connection'), 15_000);
-  assert.match(text, /Foxl Desktop needs the verified browser connection: in Foxl Desktop, open Settings > Web Access and choose Reinstall browser connection/);
+  assert.match(text, /Foxl Desktop is setting up its connection to this browser, which takes up to a minute\. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection/);
   assert.equal(await page.locator('#statusDot.connected').count(), 0, 'the dot is not green');
   await page.locator('#testButton').click();
   const message = page.locator('#message');
   await message.waitFor({ state: 'visible', timeout: 15_000 });
-  assert.equal((await message.innerText()).trim(), `${FIX}.`);
+  assert.equal((await message.innerText()).trim(), 'Foxl Desktop is setting up the connection. Check again in a minute. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection.');
   await page.close();
 });
 
-test('the side panel says where to fix it and offers no chat', async () => {
+test('the side panel says the same and offers no chat', async () => {
   const page = await ext.context.newPage();
   await page.goto(`chrome-extension://${id}/sidepanel.html`);
   const body = await until(() => page.locator('#setupBody').innerText(), (t) => t.includes('Reinstall browser connection'), 15_000);

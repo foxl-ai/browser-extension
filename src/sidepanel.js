@@ -167,7 +167,7 @@ function updateConnection(status) {
     $('setupGone').hidden = !status.everConnected;
     if (needsBridge) {
       $('setupTitle').textContent = 'Let’s reconnect.';
-      $('setupBody').textContent = 'In Foxl Desktop, open Settings > Web Access and choose Reinstall browser connection.';
+      $('setupBody').textContent = 'Foxl Desktop is setting up its connection to this browser, which takes up to a minute. If nothing changes, open Settings > Web Access there and choose Reinstall browser connection.';
       $('setupCta').hidden = true;
       $('setupGone').hidden = true;
     }
