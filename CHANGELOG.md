@@ -6,6 +6,16 @@ This extension has its own version line, independent of the Foxl Desktop release
 number. It used to ship inside the Foxl monorepo, where a script kept its manifest
 version pinned to the app's unified line; the split makes the two independent.
 
+## Unreleased
+
+### Removed
+
+- **Download receipts, and the Allow button for them on the options page.** Foxl Desktop now sees for
+  itself whether a file it downloaded for you has arrived, with nothing to allow. The extension no longer
+  asks Chrome for the optional `downloads` permission and never reads your download list; if you had
+  allowed it, Chrome takes it back with this update. The update installs without a prompt. With a Foxl
+  Desktop from before this change, Foxl goes by the page and the file itself.
+
 ## v0.14.3 - December 7, 2026
 
 ### Changed

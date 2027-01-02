@@ -7,18 +7,18 @@
  *      5,000-character JSON answer read as complete; `truncated` counted dropped lines only;
  *   2. filter "all" (get_tree's default) listed hidden elements unmarked, so a hidden error
  *      template read like the page's state;
- *   3. nothing reported a download, so a site's "file ready" screen was all the agent saw;
+ *   3. (0.11.0 to 0.14.3 reported downloads, once the person found an Allow button on the options page;)
  *   4. nothing reported a pop-up Chrome blocked, or which tab opened which.
  *
  * The real extension in Chromium (scripts/browser/harness.mjs: an unpacked copy, Chrome's pop-up
  * blocker on), against a fictional local site, driven over the desktop's own `browser_command`
  * protocol. Run: npm run test:browser. FOXL_EXTENSION_DIR=<a release's tree> runs it against that
- * build instead (the red run). `downloads` is an optional permission: the shipped build answers
- * "not granted" (3a), and a second launch granted at load checks the receipts (3b).
+ * build instead (the red run). Whether a download arrived is Foxl Desktop's to see (3): this build
+ * asks Chrome for no download permission and has nothing on its options page to allow.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { launchExtension } from './harness.mjs';
@@ -81,7 +81,7 @@ const lineOf = (text, needle) => text.split('\n').find((line) => line.includes(n
 const refOf = (line) => /\[(ref_[^\]\s]+)\]/.exec(line)?.[1] ?? null;
 
 test('the build announces what it can do beyond its version', () => {
-  assert.deepEqual([...(ext.announced.capabilities ?? [])].sort(), ['downloads', 'fill-sign-in', 'open-tabs', 'read-marks', 'read-text', 'step-watch', 'tab-openers'],
+  assert.deepEqual([...(ext.announced.capabilities ?? [])].sort(), ['fill-sign-in', 'open-tabs', 'read-marks', 'read-text', 'step-watch', 'tab-openers'],
     `extension_connected: ${JSON.stringify(ext.announced)}`);
 });
 
@@ -151,60 +151,37 @@ const ROUTES = () => ({
   },
 });
 
-test('3a. downloads is optional: without the grant get_downloads says so, and the rest reads as before', async () => {
-  const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'manifest.json'), 'utf8'));
-  assert.ok((manifest.optional_permissions ?? []).includes('downloads') && !(manifest.permissions ?? []).includes('downloads'),
-    'the shipped manifest asks for downloads only when the person allows it');
-  const answer = await ext.command('get_downloads', null, { tabId });
-  assert.equal(answer.success, false, JSON.stringify(answer));
-  assert.equal(answer.granted, false);
-  assert.match(answer.error, /options/);
-  const read = await ext.command('get_accessibility_tree', tabId, { snapshot: true, filter: 'visible' });
-  assert.equal(read.success, true);
-  assert.equal(read.downloads, undefined, 'a read carries no downloads');
-});
+/** 0.14.3's permissions, the last build in the Chrome Web Store's line before this one. */
+const V0143 = {
+  manifest_version: 3, name: 'Foxl', version: '0.14.3',
+  permissions: ['sidePanel', 'storage', 'scripting', 'tabs', 'tabGroups', 'alarms', 'debugger', 'nativeMessaging'],
+  optional_permissions: ['downloads'], host_permissions: ['<all_urls>'],
+};
 
-test('3b. granted: a download the task tab starts comes back as a receipt; one from another site does not', async (t) => {
-  const granted = await launchExtension({ routes: ROUTES(), grant: ['downloads'] });
-  t.after(() => granted.close());
-  const page = await granted.context.newPage();
-  await page.goto(`${granted.origin}/statements`);
-  const tabId = await granted.tabIdOf(page);
-  const ext = granted;
+test('3. nothing is left for the person to allow, at install, at the update or on the options page, and a press still saves its file', async () => {
+  const manifest = JSON.parse(readFileSync(join(process.env.FOXL_EXTENSION_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', '..'), 'manifest.json'), 'utf8'));
+  assert.deepEqual([...(manifest.optional_permissions ?? []), ...(manifest.optional_host_permissions ?? [])], [], 'no permission waits behind a button');
+  const options = await ext.context.newPage();
+  await options.goto(`chrome-extension://${ext.extensionId}/options.html`);
+  // Chrome's own words for what each manifest asks. It turns an update off until the person accepts only when it adds one.
+  const [was, now] = await options.evaluate((both) => Promise.all(both.map((m) => chrome.management.getPermissionWarningsByManifest(JSON.stringify(m)))), [V0143, manifest]);
+  assert.ok(was.length > 0, 'the control: Chrome words 0.14.3\'s permissions');
+  assert.deepEqual(now, was, 'the update adds no warning, and a new install shows what it did before');
+  const { permissions } = await options.evaluate(() => chrome.permissions.getAll());
+  assert.ok(!permissions.includes('downloads'), JSON.stringify(permissions));
+  const shown = await options.evaluate(() => document.body.innerText);
+  assert.match(shown, /Check connection/, 'the control: the page is drawn');
+  assert.doesNotMatch(shown, /download|\bAllow\b|Turn off/i);
+  await options.close();
+
   const tree = await ext.command('get_accessibility_tree', tabId, { filter: 'interactive' });
-  const link = refOf(lineOf(tree.data.pageContent, 'Download October statement'));
-  // Playwright saves a download under a name of its own; the receipt must name the file Chrome wrote.
   const saved = page.waitForEvent('download');
-  const clicked = await ext.command('click', tabId, { refId: link });
+  const clicked = await ext.command('click', tabId, { refId: refOf(lineOf(tree.data.pageContent, 'Download October statement')) });
   assert.equal(clicked.success, true, JSON.stringify(clicked));
-  const savedName = basename(await (await saved).path());
-  let receipt = null;
-  for (let i = 0; i < 60 && !(receipt && receipt.state === 'complete'); i++) {
-    const listed = await ext.command('get_downloads', null, { tabId });
-    assert.equal(listed.success, true, JSON.stringify(listed));
-    receipt = listed.downloads.find((d) => d.source?.endsWith('/files/statement.csv')) ?? null;
-    if (!(receipt && receipt.state === 'complete')) await new Promise((r) => setTimeout(r, 250));
-  }
-  assert.ok(receipt, 'the download is listed');
-  assert.equal(receipt.state, 'complete', JSON.stringify(receipt));
-  assert.equal(receipt.tabId, tabId);
-  assert.equal(receipt.file, savedName, `the name of the file Chrome wrote, never its folder: ${JSON.stringify(receipt)}`);
-  assert.doesNotMatch(receipt.file, /[\\/]/);
-  assert.equal(receipt.bytesReceived, Buffer.byteLength(CSV));
-  assert.equal(receipt.error, null);
-  const reread = await ext.command('get_accessibility_tree', tabId, { snapshot: true, filter: 'visible' });
-  assert.ok(reread.downloads?.some((d) => d.id === receipt.id && d.state === 'complete'), `the next read of the tab carries it: ${JSON.stringify(reread.downloads)}`);
-
-  // A tab Foxl never acted in, on another site: its download is the person's, not Foxl's to report.
-  const other = await ext.context.newPage();
-  await other.goto(`${ext.origin.replace('localhost', '127.0.0.1')}/statements`);
-  const before = (await ext.command('get_downloads', null, {})).downloads.length;
-  const [download] = await Promise.all([other.waitForEvent('download'), other.click('#download')]);
-  await download.path();
-  await new Promise((r) => setTimeout(r, 500));
-  const afterList = (await ext.command('get_downloads', null, {})).downloads;
-  assert.equal(afterList.length, before, `the person's own download is not listed: ${JSON.stringify(afterList)}`);
-  await other.close();
+  assert.equal(readFileSync(await (await saved).path(), 'utf8'), CSV, 'the file is saved whole');
+  const read = await ext.command('get_accessibility_tree', tabId, { snapshot: true, filter: 'visible' });
+  assert.equal(read.success, true, JSON.stringify(read));
+  assert.equal(read.downloads, undefined, 'a read carries no downloads');
 });
 
 test('4. a pop-up Chrome blocked is reported with the page; an opened tab names its opener', async () => {

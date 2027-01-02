@@ -15,11 +15,6 @@
  * (the extension discovers a desktop by probing those ports). The rewrite must match exactly once,
  * or the harness refuses to start.
  *
- * `grant: ['downloads']` also moves that OPTIONAL permission into `permissions` in the copy, so it is
- * granted at load: headless Chromium cannot answer the prompt chrome.permissions.request opens
- * (measured: a click on the options page's Allow left it not granted). The shipped manifest keeps it
- * optional, which scripts/audit.mjs reports and the suite's not-granted case runs against.
- *
  * NEVER THE REAL BROWSER BRIDGE EITHER (0.14.0). The extension first asks Chrome for the native-messaging
  * host `ai.foxl.browser_bridge`, which Foxl Desktop installs for every Chromium browser it knows, and the
  * checkout's manifest carries the store item's `key`, so an unpacked copy has the store ID that host admits.
@@ -62,7 +57,7 @@ function runKey() {
 }
 
 /** A copy of the extension whose service worker looks for the desktop on `port` only, with this run's key. */
-function extensionCopy(port, grant = []) {
+function extensionCopy(port) {
   const source = process.env.FOXL_EXTENSION_DIR ? resolve(process.env.FOXL_EXTENSION_DIR) : ROOT;
   const dir = mkdtempSync(join(tmpdir(), 'foxl-extension-'));
   cpSync(source, dir, { recursive: true, filter: (from) => !SKIP.has(from.slice(source.length + 1).split(/[\\/]/)[0]) });
@@ -84,11 +79,6 @@ function extensionCopy(port, grant = []) {
   const { key, id } = runKey();
   if (id === STORE_ID) throw new Error('a run key derived to the store ID');
   manifest.key = key;
-  for (const name of grant) {
-    if (!(manifest.optional_permissions ?? []).includes(name)) throw new Error(`"${name}" is not an optional permission of this build`);
-    manifest.optional_permissions = manifest.optional_permissions.filter((p) => p !== name);
-    manifest.permissions = [...(manifest.permissions ?? []), name];
-  }
   writeFileSync(path, JSON.stringify(manifest, null, 2));
   return { dir, id };
 }
@@ -146,7 +136,7 @@ function installHarnessHost({ profile, config, id, url, mode }) {
  * `dropSockets()` closes every live `/extension` socket, as a desktop that quits does (a bridge exits with its socket).
  * `holdSockets()` refuses every new `/extension` socket until the function it returns is called, as no desktop running.
  */
-export async function launchExtension({ routes = {}, grant = [], refuseSocket = null, nativeHost = null, expectHello = !(refuseSocket && nativeHost !== 'relay') } = {}) {
+export async function launchExtension({ routes = {}, refuseSocket = null, nativeHost = null, expectHello = !(refuseSocket && nativeHost !== 'relay') } = {}) {
   let socket = null;
   let hello = null;
   let nextId = 1;
@@ -217,7 +207,7 @@ export async function launchExtension({ routes = {}, grant = [], refuseSocket = 
   /*
    * A launch that fails after the server is listening closes it again: a listening loopback server
    * keeps node alive after the last test, and the run then never ends (measured: a red run against
-   * 0.10.0, whose manifest has no optional `downloads` to grant, hung for 25 minutes).
+   * 0.10.0, which the harness then refused, hung for 25 minutes).
    */
   let extDir = null;
   let config = null;
@@ -227,7 +217,7 @@ export async function launchExtension({ routes = {}, grant = [], refuseSocket = 
   let extensionId = null;
   let host = null;
   try {
-    ({ dir: extDir, id: extensionId } = extensionCopy(port, grant));
+    ({ dir: extDir, id: extensionId } = extensionCopy(port));
     config = mkdtempSync(join(tmpdir(), 'foxl-extension-profile-'));
     const profile = join(config, 'chromium');
     mkdirSync(profile, { recursive: true });

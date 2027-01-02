@@ -124,29 +124,16 @@ const PERMISSION_API = {
  */
 const NO_API_SURFACE = new Set();
 
-/*
- * `optional_permissions` count as declared, and are held to the same "used by the code"
- * rule: an optional permission is still one a user is asked to grant.
- */
-const optional = new Set(manifest.optional_permissions ?? []);
-const declared = new Set([...(manifest.permissions ?? []), ...optional]);
+const declared = new Set(manifest.permissions ?? []);
 
 /*
- * PERMISSIONS CHROME REFUSES AS OPTIONAL never go in `optional_permissions`. Chrome lists
- * them under "Permissions that can not be specified as optional"
- * (developer.chrome.com/docs/extensions/reference/api/permissions), and Chromium enforces it
- * (chrome_api_permissions.cc, kFlagCannotBeOptional): the manifest still LOADS, but
- * `chrome.permissions.request` answers "Only permissions specified in the manifest may be
- * requested." and the API stays undefined - a feature that cannot be turned on, behind a
- * switch that looks like it can. A draft of 0.8.0 did exactly that with `debugger`, and its
- * test run used a copy with `debugger` moved into `permissions`, which hid it. Measure the
- * SHIPPED manifest.
+ * NO OPTIONAL PERMISSION. One is a feature that stays off until somebody finds the options page and presses Allow, and
+ * from 0.11.0 to 0.14.3 that is what `downloads` was: Foxl could not tell whether a file had arrived until the person
+ * went there, and stopped their task instead. What Foxl needs is either asked for at install (`permissions`, which
+ * Chrome shows once) or done without.
  */
-const CANNOT_BE_OPTIONAL = ['debugger', 'declarativeNetRequest', 'devtools', 'geolocation', 'mdns', 'proxy', 'tts', 'ttsEngine', 'wallpaper'];
-for (const perm of optional) {
-  if (CANNOT_BE_OPTIONAL.includes(perm)) {
-    fail(`"${perm}" is in optional_permissions, but Chrome refuses it as optional - chrome.permissions.request can never grant it. Declare it in "permissions" or drop it.`);
-  }
+for (const key of ['optional_permissions', 'optional_host_permissions']) {
+  if ((manifest[key] ?? []).length > 0) fail(`${key} holds ${manifest[key].join(', ')}: nobody is to be sent to the options page to allow something. Do it without, or declare it in "permissions".`);
 }
 
 /*
@@ -288,5 +275,5 @@ if (failures.length) {
 }
 
 console.log(`audit ok: ${checked.join(', ')}`);
-console.log(`  permissions: ${[...declared].sort().map((p) => (optional.has(p) ? `${p} (optional)` : p)).join(', ')}`);
+console.log(`  permissions: ${[...declared].sort().join(', ')}`);
 console.log(`  chrome APIs: ${[...usedNamespaces].sort().join(', ')}`);

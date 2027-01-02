@@ -122,7 +122,7 @@ textbox "Search" [ref_4] placeholder="Search..."
 button "Sign in" [ref_5]
 ```
 
-A line shows at most 100 characters of an element's text (200 of a field's value). A longer one ends on `…` and says how much it shows, `clipped=100/5000`, and the agent can read that element's whole text by its ref, a slice at a time. Read with the `all` filter, which also lists what the page is not showing, an element that is not drawn carries `hidden` and one hidden from assistive technology `aria-hidden`, so a hidden error message is never taken for the page's state. A pop-up Chrome blocked is reported with the page, every tab names the tab that opened it, and, once you allow download receipts on the options page, a download that a Foxl task tab starts is reported with its file name, size and state, so a page's "your file is ready" is never the only receipt. `switch_tab` changes which of Foxl's own tabs the agent's commands go to; it never brings that tab to the front of your window.
+A line shows at most 100 characters of an element's text (200 of a field's value). A longer one ends on `…` and says how much it shows, `clipped=100/5000`, and the agent can read that element's whole text by its ref, a slice at a time. Read with the `all` filter, which also lists what the page is not showing, an element that is not drawn carries `hidden` and one hidden from assistive technology `aria-hidden`, so a hidden error message is never taken for the page's state. A pop-up Chrome blocked is reported with the page, and every tab names the tab that opened it. `switch_tab` changes which of Foxl's own tabs the agent's commands go to; it never brings that tab to the front of your window.
 
 A click, a key press, or typing that presses Enter waits for what it sent before it answers: a form's answer (the page it loads, or the requests the page sends for it) or the page a followed link loads, for at most about 12 seconds. The answer then says what the page shows, and which form was sent. A click that sends nothing, such as a single-page app's view change, answers at once. When Foxl Desktop says a chat already sent a form with the same choices (the boxes ticked, the options chosen, the amounts and dates typed), a submit of that form during Foxl's own step is stopped and reported, so the same dispute or order is not sent twice by mistake. A sign-in step (a username, a password or a one-time code) is never described. Only a submit made while Foxl's own step waits for its answer is looked at: a form you send yourself at any other time is never described or stopped.
 
@@ -132,7 +132,7 @@ Screenshots capture a background tab without selecting it, including a chosen re
 
 **Extension traffic goes to Foxl on your computer.** It discovers `http://localhost:13847`, with `http://localhost:3847` as the fallback. The options page can set another port on this computer (`localhost`, `127.0.0.1` or `[::1]`); it refuses any other address, and an address an earlier version saved for another computer is not used.
 
-Page text, screenshots, the URLs and titles of the tabs Foxl works in (your other tabs as a count, and since 0.14.3 their host names and titles, sent only through the browser bridge when a step in your own chat needs a tab), the file names, sizes and states of downloads a Foxl task tab started (once you allow download receipts), and chat requests can pass to that configured server. Foxl Desktop may then send task context to your chosen model provider or connected service. Local transport between Chrome and Desktop does not mean every part of the task stays on your computer.
+Page text, screenshots, the URLs and titles of the tabs Foxl works in (your other tabs as a count, and since 0.14.3 their host names and titles, sent only through the browser bridge when a step in your own chat needs a tab), and chat requests can pass to that configured server. Foxl Desktop may then send task context to your chosen model provider or connected service. Local transport between Chrome and Desktop does not mean every part of the task stays on your computer.
 
 The extension has no analytics endpoint, remote configuration, or remotely hosted
 executable code. Connection and appearance settings are stored in
@@ -183,7 +183,6 @@ The manifest requests access to all sites so the agent can work on the pages you
 | `storage` | Save connection and appearance settings locally. |
 | `alarms` | Maintain the service worker's connection lifecycle. |
 | `nativeMessaging` | Reach Foxl Desktop through Chrome's native messaging, so the desktop knows the connection is this extension (see [How the local connection is secured](#how-the-local-connection-is-secured)). |
-| `downloads` (optional) | Only after you choose **Allow** under **Download receipts** on the options page: see the downloads a Foxl task tab starts (file name, size, state) so Foxl can confirm a file was really saved. Your other downloads are never read. |
 
 **0.14.0 adds one permission, `nativeMessaging`, and Chrome turns Foxl off after that update until you accept it.**
 Its prompt reads "Communicate with cooperating native applications" (Chrome's rule for an update that adds a
@@ -191,9 +190,8 @@ warning: "the extension will be disabled until the user accepts the new permissi
 choose "Foxl is disabled", or open `chrome://extensions`, and accept.
 
 Versions 0.11.0 through 0.12.2 request the same permissions as 0.9.0, and those updates install
-without a prompt. The one permission 0.11.0 added, `downloads`, is optional: Chrome asks for it ("Manage your
-downloads") only when you choose **Allow** under **Download receipts** on the options page,
-and **Turn off** there takes it back. If you are upgrading from 0.8.x or earlier, Chrome
+without a prompt. From 0.11.0 to 0.14.3 the options page offered one more, `downloads`; later versions never ask for
+it, and that update installs without a prompt too. If you are upgrading from 0.8.x or earlier, Chrome
 asks you to accept the `debugger` permission introduced in 0.9 ("Access the page debugger
 backend"). If Foxl is disabled after updating, open Chrome's menu and choose "Foxl is
 disabled", or re-enable it in `chrome://extensions` and review the permission prompt.
