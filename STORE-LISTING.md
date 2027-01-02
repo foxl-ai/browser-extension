@@ -132,7 +132,7 @@ re-verified rather than remembered. Every unused permission has been REMOVED -
   the user's own chat needs a tab, so it can find the open tab their message names; nothing is
   stored by the extension. Snapshot baselines temporarily hold the target URL in memory, as
   documented in PRIVACY.md. Until 0.14.2 this box was unticked; it must be ticked in the
-  dashboard before 0.14.3 is submitted (RELEASING.md, "What still needs a person").
+  dashboard before 0.14.4, the first release with it, is submitted (RELEASING.md, "What still needs a person").
 - User activity: **no** (the extension records nothing; it forwards the user's own
   instruction and the page it acts on to the local desktop app)
 - Website content: **YES** - page text, field values, structure, and screenshots go
