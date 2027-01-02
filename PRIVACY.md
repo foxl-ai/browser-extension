@@ -35,13 +35,19 @@ about them is more useful than a reassuring summary:
 | Your side-panel messages and recent replies | To answer your request and follow-up questions | The configured Foxl server |
 | Actions the agent performs: clicks, typed text, navigation | They are the work itself | Performed in your browser |
 | After a click or key press that sent a form or loaded a page: the page's title, first heading and first 300 characters of text, and the form's address, its button's words and up to eight of its answers (its choices, such as boxes ticked, options, amounts and dates, or its words when it has no choices; its stable hidden fields such as a product id, never a per-load token; never a form with a password field, and never a sign-in step: a username, a current password or a one-time code) | So Foxl knows what the step did before it reads the page, and does not send the same form twice by mistake | The configured Foxl server, and the extension's own session storage (below) |
-| A sign-in you saved in Foxl Desktop (its username, password or one-time code), only when Foxl signs you in to that site in your own Chrome (0.12.1) | So a task can sign in to the site you asked about without you typing it again | Received from the configured Foxl server and typed into that site's own page, in the tab's top document only and only while the page is on the site the sign-in was saved for. It is never stored by the extension, never sent anywhere else, and no answer to the server carries it. So that no later text read shows it, even where the page draws the field again with the same value (a screenshot still shows the page as it is drawn), the extension holds a salted fingerprint of each value (never the value) in Chrome's session memory for ten minutes |
+| A sign-in you saved in Foxl Desktop (its username, password or one-time code), only when Foxl signs you in to that site in your own Chrome (0.12.1) | So a task can sign in to the site you asked about without you typing it again | Received from the configured Foxl server and typed into that site's own page, in the tab's top document only and only while the page is on the site the sign-in was saved for. It is never stored by the extension, never sent anywhere else, and no answer to the server carries it. So that no later text read shows it, even where the page draws the field again with the same value (a screenshot shows a username as the page draws it), the extension holds a salted fingerprint of each value (never the value) in Chrome's session memory for ten minutes |
 | Your settings: the server URL and appearance preference | So you do not re-enter them | `chrome.storage.local`, on your machine only |
 
 Page content can include whatever is on the page, and that may be personal:
 an email in a webmail tab, an order in a shop, a form you have partly filled in.
-The extension does not single such things out and does not try to detect them. It
-reads the tab the agent is working with. A full tree or a full-page screenshot
+The extension does not single such things out and does not try to detect them, with
+one exception: while a screenshot is taken it hides the characters in the page's card
+and one-time code fields, which it finds by the page's own code (`autocomplete`, the
+field's name), by the digits of a full card number, or because Foxl Desktop names
+them. It looks inside the page, in its frames too, and keeps and sends only how many
+there were. A frame that does not answer in half a second, or that Foxl has no site
+access to, is drawn as it is, and so is text the page itself writes from what you
+typed. It reads the tab the agent is working with. A full tree or a full-page screenshot
 can include content outside the current viewport. Snapshots include what you have
 typed into text fields. Password and hidden field values are omitted from text
 snapshots, but this does not redact sensitive text or pixels elsewhere on a page.

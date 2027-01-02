@@ -139,8 +139,10 @@ let focusedTabId = null; // The tab currently focused for agent operations
  * 0.12.1: a sign-in saved in Foxl Desktop is typed into the tab's own page (`fill-sign-in`, `fill_sign_in`).
  * 0.14.3: Foxl Desktop may list the person's other open tabs and adopt the one their own message names, through
  * native messaging only (`open-tabs`: `list_open_tabs`, `adopt_tab`; THE PERSON'S OWN OPEN TABS, below).
+ * A screenshot hides what a card's fields hold, and the fields the desktop names in `hideFields`
+ * (`capture-hides-fields`, card-fields.js).
  */
-const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'step-watch', 'fill-sign-in', 'open-tabs'];
+const CAPABILITIES = ['read-marks', 'read-text', 'downloads', 'tab-openers', 'step-watch', 'fill-sign-in', 'open-tabs', 'capture-hides-fields'];
 
 /*
  * WHERE FOXL LAST ACTED: the last time Foxl clicked, typed, pressed a key, chose an option or
@@ -1529,7 +1531,8 @@ async function dispatchBrowserCommand({ action, targetTabId, params, deadline })
         return { success: false, error: `Unknown action: ${action}` };
     }
   } catch (err) {
-    return { success: false, error: err.message };
+    // The refs a screenshot could not hide, for the desktop to read the page again (card-fields.js).
+    return { success: false, error: err.message, ...(err.hideFieldsGone ? { hideFieldsGone: err.hideFieldsGone } : {}) };
   }
 }
 
@@ -2644,7 +2647,7 @@ async function scrollPage(tabId, direction = 'down', amount = 500) {
      * 1x1 capture draws it once, through the same debugger path and site-access checks.
      */
     const tab = await chrome.tabs.get(tabId);
-    const rendered = tab.active || await captureTabScreenshot(tabId, { clip: { x: 0, y: 0, width: 1, height: 1 } })
+    const rendered = tab.active || await captureTabScreenshot(tabId, { clip: { x: 0, y: 0, width: 1, height: 1 } }, { seen: false })
       .then(() => true, () => false);
     return { success: true, tabId, scroll: { x: page.x, y: page.y }, rendered };
   } catch (err) {

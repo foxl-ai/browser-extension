@@ -191,7 +191,8 @@ const usedNamespaces = new Set([...allSource.matchAll(/chrome\.([a-zA-Z]+)\./g)]
 // `permissions` is the API that asks for an optional permission; it needs none itself.
 // `windows` declares no permission (developer.chrome.com/docs/extensions/reference/api/windows);
 // only its tabs' url/title need `tabs`, and page-capture.js reads just the window state.
-const NEEDS_NO_PERMISSION = new Set(['runtime', 'commands', 'i18n', 'extension', 'permissions', 'windows']);
+// `dom` declares none either: it opens a page's closed shadow root to this extension's own script (card-fields.js).
+const NEEDS_NO_PERMISSION = new Set(['runtime', 'commands', 'i18n', 'extension', 'permissions', 'windows', 'dom']);
 
 for (const ns of usedNamespaces) {
   if (NEEDS_NO_PERMISSION.has(ns)) continue;

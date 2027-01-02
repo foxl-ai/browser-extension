@@ -6,6 +6,15 @@ This extension has its own version line, independent of the Foxl Desktop release
 number. It used to ship inside the Foxl monorepo, where a script kept its manifest
 version pinned to the app's unified line; the split makes the two independent.
 
+## Unreleased
+
+### Changed
+
+- **A screenshot leaves out the card you typed.** The characters of a card number, its security
+  code, its expiry and a one-time code are hidden for the moment the picture is taken, in a payment
+  company's own form too, and come back right after. The amounts, the buttons and the fields' boxes
+  stay in the picture. When such a field cannot be hidden, no picture is taken and Foxl is told why.
+
 ## v0.14.3 - December 7, 2026
 
 ### Changed
