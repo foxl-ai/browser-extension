@@ -37,14 +37,19 @@ The matching `browser_result` carries the same ID and a `data.success` result.
 
 ### Card fields in a screenshot
 
-`capabilities` adds `"capture-hides-fields"`. Every `screenshot` hides the characters of the page's card and one-time code fields while the pixels are taken, on every capture path and in every frame Foxl has access to, and shows them again after (`src/card-fields.js`, whose header says which fields and how it is checked).
+`capabilities` adds `"capture-hides-fields"`. A `screenshot` that carries `hideFields` hides the characters of the page's card and one-time code fields while the pixels are taken, on every capture path and in every frame Foxl has access to, and shows them again after (`src/card-fields.js`, whose header says which fields and how). Without `hideFields` a screenshot is what it was before: a desktop that does not know of hidden fields would take them for empty ones.
+
+A screenshot is never refused, and a page with no card is never waited for.
 
 | | |
 | :--- | :--- |
-| Parameter `hideFields: ["ref_15", ...]` | Optional, at most 200 refs of the last tree: fields the desktop knows to hold a card or a code and the page's own code does not say so. A ref that is no longer on the page refuses the screenshot with `hideFieldsGone: ["ref_15"]`: read the page again and send the refs of now. |
-| Result `hiddenFields` | How many filled fields were hidden. They are drawn empty, so say that they are filled in. |
-| Result `unreadFrames: 1` | How many frames did not answer within half a second, or Foxl has no access to, and are drawn as they are. Left out when every frame answered. While the same frame stays stuck, the next pictures of the page wait 50 ms for it. |
-| `success: false` | A field could not be hidden. Nothing of the picture is returned. |
+| `hidesFields: true` beside `action` | On every command of a desktop that knows of hidden fields. After a step in a tab, its documents then note that a card is typed in them, so the next screenshot knows which frame is worth waiting for. |
+| Parameter `hideFields: ["ref_15", ...]` | A list, which may be empty, of at most 200 refs of the last tree: fields the desktop knows to hold a card or a code and the page's own code does not say so. Anything in it that is no ref, or no field of this page, is left aside. |
+| Parameter `reread: true` | Optional. When a named field was drawn anew and its ref is gone, no picture is taken yet and the answer is `success: false, hideFieldsGone: ["ref_15"]`: read the page again, then send the refs of now, without `reread`. |
+| Result `hiddenFields` | How many filled fields were hidden. They look empty, so say that they are filled in. |
+| Result `coveredFields` | How many boxes were covered in the picture instead, because the page did not draw the text hidden in time. |
+| Result `shownFields`, `unreadFrames` | How many fields could not be hidden, and how many frames did not answer. They are in the picture as they are. |
+| Result `waitedFor` | How many frames that said a card is typed in them the picture was held for, half a second at most. |
 
 ## What a read cuts, downloads and pop-ups (0.11)
 

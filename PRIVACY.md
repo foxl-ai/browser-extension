@@ -41,13 +41,14 @@ about them is more useful than a reassuring summary:
 Page content can include whatever is on the page, and that may be personal:
 an email in a webmail tab, an order in a shop, a form you have partly filled in.
 The extension does not single such things out and does not try to detect them, with
-one exception: while a screenshot is taken it hides the characters in the page's card
-and one-time code fields, which it finds by the page's own code (`autocomplete`, the
-field's name), by the digits of a full card number, or because Foxl Desktop names
-them. It looks inside the page, in its frames too, and keeps and sends only how many
-there were. A frame that does not answer in half a second, or that Foxl has no site
-access to, is drawn as it is, and so is text the page itself writes from what you
-typed. It reads the tab the agent is working with. A full tree or a full-page screenshot
+one exception, with a Foxl Desktop that knows of it: while a screenshot is taken it
+hides the characters in the page's card and one-time code fields, which it finds by the
+page's own code (`autocomplete`, the field's name), by the digits of a full card number,
+or because Foxl Desktop names them. It looks inside the page, in its frames too, in the
+tabs Foxl works in only. Of a page it keeps, in memory, that a card is typed in it, and
+it sends only how many fields and frames there were. A frame that does not answer, or
+that Foxl has no site access to, is drawn as it is, and so is text the page itself
+writes from what you typed. It reads the tab the agent is working with. A full tree or a full-page screenshot
 can include content outside the current viewport. Snapshots include what you have
 typed into text fields. Password and hidden field values are omitted from text
 snapshots, but this does not redact sensitive text or pixels elsewhere on a page.

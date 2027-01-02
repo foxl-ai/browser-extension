@@ -61,10 +61,12 @@ Stated here so a deviation is reportable as a bug rather than a design question:
   yours becomes Foxl's only by joining Foxl's tab group, where you see it.
 - It reads no cookies and intercepts no network traffic. It has neither the
   `cookies` nor the `webRequest` permission.
-- Its screenshots do not show what a card number, security code, expiry or one-time code
-  field holds (`src/card-fields.js`). A picture in which one could not be hidden is not
-  returned. A frame that could not be asked is drawn as it is and the answer says so
-  (`unreadFrames`).
+- For a Foxl Desktop that asks for it, its screenshots do not show what a card number,
+  security code, expiry or one-time code field holds (`src/card-fields.js`): the text is
+  hidden while the picture is taken, or the field is covered in the picture. A screenshot
+  is never refused for it. What is drawn as it is, a frame that could not be asked
+  (`unreadFrames`) or a field that could not be hidden (`shownFields`), is counted in the
+  answer.
 - Its `debugger` permission could do both, so its use is bounded here too: it
   sends no Chrome DevTools Protocol command other than `Page.getLayoutMetrics` and
   `Page.captureScreenshot`, only to the tab being captured, and only after a

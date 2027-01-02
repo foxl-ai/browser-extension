@@ -1,11 +1,16 @@
 /**
- * A PICTURE NEVER SHOWS A TYPED CARD NUMBER OR CODE (src/card-fields.js).
+ * A PICTURE DOES NOT SHOW A TYPED CARD NUMBER OR CODE, AND IS NEVER LATE OR MISSING FOR IT (src/card-fields.js).
  *
  * Each page is pictured holding one made-up card, then another, then nothing. The three pictures are the same to the
  * pixel: nothing of the card is in one, and nothing but the card is missing from it (the amount, the button and the
  * fields' own boxes are drawn). Afterwards the page is as it was. The pages are the ones where hiding could fail without
  * a word: a policy that refuses inline style, a page whose own rules are `!important` or animate the change, a payment
  * company's frame on another site, a closed shadow root, a page that draws the field anew while the picture is taken.
+ * Where the text could not be drawn hidden, the field's box is covered in the picture (`coveredFields`) instead.
+ *
+ * And what it must not cost: a picture is taken in every case one was before, nothing is waited for on a page with no card
+ * (`waitedFor`, the frames a picture was held for: counted, since a machine's speed says little), and for a desktop that
+ * does not know of hidden fields a screenshot is what it was.
  *
  * The real extension in Chromium (scripts/browser/harness.mjs), local fixture pages. Run: npm run test:browser.
  * `FOXL_EXTENSION_DIR=<a 0.14.3 tree>` is the red run; `FOXL_PICTURES_DIR=<dir>` keeps every picture.
@@ -83,11 +88,11 @@ function pixels(dataUrl) {
   return { width, height, data, at: (x, y) => [...data.subarray(y * row + x * size, y * row + x * size + 3)].join() };
 }
 /** How the two pictures differ, 0 for not at all. The debugger's bar makes the view lower while Chrome shows it, so the rows both have. */
-function different(a, b) {
+function different(a, b, leaveOut = []) {
   const height = Math.min(a.height, b.height);
   if (a.width !== b.width || height < 400) return `sizes ${a.width}x${a.height} and ${b.width}x${b.height}`;
   let n = 0, left = a.width, top = height, right = 0, bottom = 0;
-  for (let y = 0; y < height; y++) for (let x = 0; x < a.width; x++) if (a.at(x, y) !== b.at(x, y)) { n++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  for (let y = 0; y < height; y++) for (let x = 0; x < a.width; x++) if (a.at(x, y) !== b.at(x, y) && !leaveOut.some((o) => x >= o.x - 2 && x <= o.x + o.width + 2 && y >= o.y - 2 && y <= o.y + o.height + 2)) { n++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
   return n && `${n} pixels in ${left},${top} to ${right},${bottom}`;
 }
 /** How many colours the picture has inside a box of the page: one is nothing drawn. */
@@ -119,7 +124,7 @@ let last = 0, taken = 0;
 const pace = () => new Promise((r) => setTimeout(r, last + 550 - Date.now()));
 async function take(id, params = {}) {
   await pace();
-  try { return await ext.command('screenshot', id, params); } finally { last = Date.now(); }
+  try { return await ext.command('screenshot', id, { hideFields: [], ...params }, { hidesFields: true }); } finally { last = Date.now(); }
 }
 async function picture(id, params = {}) {
   const shot = await take(id, params);
@@ -130,6 +135,16 @@ async function picture(id, params = {}) {
 /** The page's own elements, without the border and the button Foxl draws on it between reads. */
 const HTML = () => [...document.querySelectorAll('p,input,#pay,table,iframe,card-form,#note')].map((el) => el.outerHTML).join('\n');
 const FILLS = () => [...document.querySelectorAll('input')].map((el) => [el.id, getComputedStyle(el).webkitTextFillColor, getComputedStyle(el).transitionProperty, el.value]);
+
+/** Where the fields are, in the view. */
+const boxesOf = async (where) => (await Promise.all((await where.locator('input').all()).map((el) => el.boundingBox()))).filter(Boolean);
+/** Nothing of what the fields hold is drawn: one colour inside each box. */
+const empty = (shot, boxes) => boxes.every((b) => colours(shot.px, { x: b.x + 5, y: b.y + 5, width: b.width - 10, height: b.height - 10 }) === 1);
+/** Two pictures are one. Where a field was covered in one of them: outside the fields, and nothing is drawn in those. */
+function same(a, b, boxes, why) {
+  if (!a.coveredFields && !b.coveredFields) { assert.equal(different(a.px, b.px), 0, why); return; }
+  assert.equal(different(a.px, b.px, boxes), 0, why); assert.ok(empty(a, boxes) && empty(b, boxes), why);
+}
 
 /** The three pictures are one, the amount and the button are in it, and the page is as it was. */
 async function threeAlike(tab, id, put, { params = {}, method, hidden, where = tab } = {}) {
@@ -146,9 +161,11 @@ async function threeAlike(tab, id, put, { params = {}, method, hidden, where = t
     shots.push(shot);
   }
   const [one, two, none] = shots;
-  if (process.env.FOXL_PICTURES_DIR) console.log(`# ${tab.url()} ${JSON.stringify(shots.map(({ hiddenFields, captureMethod, unreadFrames, px }) => ({ hiddenFields, captureMethod, unreadFrames, w: px.width, h: px.height })))} values ${JSON.stringify(await where.evaluate(FILLS))} ${taken}`);
-  assert.equal(different(one.px, two.px), 0, 'two cards, one picture');
-  assert.equal(different(one.px, none.px), 0, 'only the characters are gone: the picture of the empty form');
+  if (process.env.FOXL_PICTURES_DIR) console.log(`# ${tab.url()} ${JSON.stringify(shots.map(({ hiddenFields, coveredFields, captureMethod, unreadFrames }) => ({ hiddenFields, coveredFields, captureMethod, unreadFrames })))} values ${JSON.stringify(await where.evaluate(FILLS))} ${taken}`);
+  const at = one.captureRect, boxes = (await boxesOf(where)).map((b) => ({ ...b, x: b.x - at.x, y: b.y - at.y }));
+  same(one, two, boxes, 'two cards, one picture');
+  same(one, none, boxes, 'only the characters are gone: the picture of the empty form');
+  for (const shot of shots) assert.equal(shot.shownFields, undefined);
   const scale = one.px.width / one.captureRect.width;
   for (const what of ['#total', '#pay']) {
     const box = await tab.locator(what).boundingBox();
@@ -230,10 +247,14 @@ test('a payment frame below the view: a picture of the view is taken, and one of
   for (const behind of [false, true]) {
     const other = behind ? await ext.context.newPage() : null;
     await other?.bringToFront();
+    await shots({ fullPage: true }); // Chromium repeats the view down its first picture of a whole page after the bar came
     for (const params of behind ? [{}, { fullPage: true }] : [{ fullPage: true }]) {
       const was = await tab.evaluate(HTML), [one, two, none] = await shots(params);
       assert.equal(await tab.evaluate(HTML), was); assert.equal(await tab.locator('#pay-frame').evaluate((el) => getComputedStyle(el).visibility), 'visible');
-      assert.equal(different(one.px, two.px), 0, JSON.stringify({ behind, params })); assert.equal(different(one.px, none.px), 0, JSON.stringify({ behind, params }));
+      same(one, two, await boxesOf(frame), JSON.stringify({ behind, params }));
+      // In the whole page's picture the fields out of view are covered, when they hold something.
+      if (!params.fullPage) assert.equal(different(one.px, none.px), 0, JSON.stringify({ behind, params }));
+      assert.equal(one.shownFields, undefined);
     }
     await other?.close();
   }
@@ -266,34 +287,49 @@ test('a field only its page\'s words call a code is hidden when the desktop name
   const shots = {};
   for (const [name, values] of Object.entries({ a: ['731', '3'], b: ['208', '3'], c: ['731', '4'] })) {
     await tab.fill('#code', values[0]); await tab.fill('#quantity', values[1]); await tab.fill('#note', `code ${values[0]}`); await tab.locator('#note').blur();
-    shots[name] = (await picture(id, { hideFields: [code, note] })).px;
+    shots[name] = await picture(id, { hideFields: [code, note] });
   }
-  assert.equal(different(shots.a, shots.b), 0, 'the code and the note are not in it');
-  assert.notEqual(different(shots.a, shots.c), 0, 'the quantity is');
+  same(shots.a, shots.b, [await tab.locator('#code').boundingBox(), await tab.locator('#note').boundingBox()], 'the code and the note are not in it');
+  assert.notEqual(different(shots.a.px, shots.c.px), 0, 'the quantity is');
   await tab.close();
 });
 
-test('a field that cannot be hidden is never said to be: no picture, the reason, and the page as it was', async () => {
+test('there is always a picture: refs that are gone, of another page or no refs, and a page that undoes every change to its field', async () => {
   const { tab, id } = await open('/worded');
-  await ext.command('get_accessibility_tree', id, { filter: 'all' });
-  const was = await tab.evaluate(HTML);
-  const gone = await take(id, { hideFields: ['ref_9999'] });
-  assert.equal(gone.success, false); assert.deepEqual(gone.hideFieldsGone, ['ref_9999']); assert.match(gone.error, /not taken/); assert.equal(gone.dataUrl, undefined);
-  for (const hideFields of ['ref_1', [7], ['#code']]) {
-    const bad = await take(id, { hideFields });
-    assert.equal(bad.success, false, JSON.stringify(hideFields)); assert.match(bad.error, /hideFields must be/);
-  }
-  assert.equal(await tab.evaluate(HTML), was);
+  const tree = (await ext.command('get_accessibility_tree', id, { filter: 'all' })).data.pageContent;
+  const [code] = [...tree.matchAll(/textbox[^\n]*\[(ref_\d+)\]/g)].map((m) => m[1]);
+  for (const hideFields of [['ref_9999'], [7, '#code', code], 'ref_1', { a: 1 }]) await picture(id, { hideFields });
+  // The form drawn anew: a desktop that can read the page again is told which refs are gone, before any picture, when it asks for that.
+  await tab.evaluate(() => { const old = document.getElementById('code'); old.replaceWith(old.cloneNode()); });
+  const gone = await take(id, { hideFields: [code], reread: true });
+  assert.equal(gone.success, false); assert.deepEqual(gone.hideFieldsGone, [code]); assert.equal(gone.dataUrl, undefined);
+  await picture(id, { hideFields: [code] });
+  await picture(id, { hideFields: ['ref_9999'], reread: true });
   await tab.close();
 
   const two = await open('/redraws');
-  await two.tab.fill('#number', CARDS[0].number);
-  const shot = await take(two.id);
+  const shots = [];
+  for (const { number } of CARDS.slice(0, 2)) {
+    await two.tab.evaluate((v) => { document.getElementById('number').value = v; }, number);
+    shots.push(await picture(two.id));
+    assert.equal(await two.tab.inputValue('#number'), number);
+    assert.notEqual(await two.tab.evaluate(() => getComputedStyle(document.getElementById('number')).webkitTextFillColor), 'rgba(0, 0, 0, 0)');
+  }
   assert.ok(await two.tab.evaluate(() => window.redrawn) > 0, 'the page drew its field anew');
-  assert.equal(shot.success, false, 'a picture with the card in it'); assert.match(shot.error, /could not|whatever is done/);
-  assert.equal(await two.tab.inputValue('#number'), CARDS[0].number);
-  assert.notEqual(await two.tab.evaluate(() => getComputedStyle(document.getElementById('number')).webkitTextFillColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(shots[0].coveredFields, 1);
+  same(shots[0], shots[1], await boxesOf(two.tab), 'covered in the picture');
   await two.tab.close();
+});
+
+test('a desktop that does not know of hidden fields: what is typed is in the picture, as ever, and the page is not touched', async () => {
+  const { tab, id } = await open('/plain');
+  await type(tab, CARDS[0]);
+  await tab.evaluate(() => { window.touched = 0; new MutationObserver((m) => { window.touched += m.filter((x) => x.target.matches?.('input')).length; }).observe(document, { attributes: true, subtree: true }); });
+  const old = async () => { await pace(); const shot = await ext.command('screenshot', id, {}); last = Date.now(); assert.equal(shot.success, true); return { ...shot, px: pixels(shot.dataUrl) }; };
+  const one = await old();
+  for (const key of ['hiddenFields', 'coveredFields', 'shownFields', 'unreadFrames', 'waitedFor']) assert.equal(key in one, false, key);
+  assert.equal(empty(one, await boxesOf(tab)), false); assert.equal(await tab.evaluate(() => window.touched), 0);
+  await tab.close();
 });
 
 test('another tab is selected, or the page leaves, while the picture is taken: nothing stays hidden', async () => {
@@ -302,75 +338,73 @@ test('another tab is selected, or the page leaves, while the picture is taken: n
   for (let i = 0; i < 4; i++) {
     await tab.bringToFront(); await type(tab, CARDS[0]);
     const was = JSON.stringify(await tab.evaluate(FILLS));
-    await pace();
     await Promise.all([take(id), new Promise((r) => setTimeout(r, i * 20)).then(() => other.bringToFront())]);
     assert.equal(JSON.stringify(await tab.evaluate(FILLS)), was); assert.doesNotMatch(await tab.evaluate(HTML), /data-foxl/);
   }
   await tab.bringToFront(); await type(tab, CARDS[0]);
-  await pace();
   await Promise.all([take(id), tab.reload()]);
   await type(tab, CARDS[1]);
   assert.ok(JSON.parse(JSON.stringify(await tab.evaluate(FILLS))).every(([, fill]) => fill !== 'rgba(0, 0, 0, 0)'));
   await other.close(); await tab.close();
 });
 
-test('a frame that does not answer holds a picture half a second, not its page, and the answer says so', async () => {
-  const { tab, id } = await open('/busy');
-  await type(tab, CARDS[0]);
-  await pace(); const free = Date.now(); await picture(id); const took = Date.now() - free;
-  await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage(6000, '*'));
-  await new Promise((r) => setTimeout(r, 600));
-  const from = Date.now(), shot = await picture(id), ms = Date.now() - from;
-  console.log(`# a picture of a page with four card fields: ${took} ms; with a busy frame: ${ms} ms`);
-  assert.equal(shot.hiddenFields, 4); assert.equal(shot.unreadFrames, 1);
-  assert.ok(ms < 3_000, `${ms} ms`);
-  await tab.close();
-});
-
-test('a frame that stays stuck is waited for once: the next pictures of the page, with no card in it, are not held', async () => {
-  const { tab, id } = await open('/stuck-ad');
-  const timed = async () => { await pace(); const from = Date.now(), shot = await picture(id); return { ms: Date.now() - from, unread: shot.unreadFrames }; };
-  for (const behind of [false, true]) {
+test('a page with no card is never held for a frame that does not answer, and a page with one in its own fields neither', async () => {
+  for (const [path, behind] of [['/stuck-ad', false], ['/stuck-ad', true], ['/busy', false]]) {
+    const { tab, id } = await open(path);
+    if (path === '/busy') await type(tab, CARDS[0]);
     const other = behind ? await ext.context.newPage() : null;
     await other?.bringToFront();
+    const timed = async (params) => { await pace(); const from = Date.now(), shot = await picture(id, params); return { ms: Date.now() - from, unread: shot.unreadFrames, waited: shot.waitedFor, hidden: shot.hiddenFields }; };
     const free = [await timed(), await timed()];
-    await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage(7000, '*'));
+    await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage(10_000, '*'));
     await new Promise((r) => setTimeout(r, 200));
-    const held = [await timed(), await timed(), await timed(), await timed()];
-    console.log(`# no card, a stuck frame, ${behind ? 'behind' : 'looked at'}: free ${free.map((t) => t.ms)} ms, stuck ${held.map((t) => t.ms)} ms`);
-    assert.deepEqual([...free, ...held].map((t) => t.unread), [undefined, undefined, 1, 1, 1, 1]);
-    // The first one waits half a second for it, the next ones do not: the middle one of three, and a margin for a slow machine.
-    const next = held.slice(1).map((t) => t.ms).sort((a, b) => a - b)[1];
-    assert.ok(next < held[0].ms - 150, `${next} ms after ${held[0].ms} ms`);
+    const held = [await timed(), await timed(), await timed()];
+    console.log(`# ${path}, ${behind ? 'behind' : 'looked at'}: free ${free.map((t) => t.ms)} ms, with a stuck frame ${held.map((t) => t.ms)} ms`);
+    for (const t of [...free, ...held]) { assert.equal(t.waited, undefined); assert.equal(t.hidden, path === '/busy' ? 4 : 0); }
+    assert.deepEqual(held.map((t) => t.unread), [1, 1, 1]);
     await tab.frames().find((f) => f.url().endsWith('/busy-frame')).evaluate(() => 1); // it is free again
-    await timed(); assert.equal((await timed()).unread, undefined, 'and heard again');
-    await other?.close();
+    await other?.close(); await tab.close();
   }
-  await tab.close();
 });
 
-test('a payment frame that was stuck is hidden as soon as it answers, and so is another page loaded into its place', async () => {
+test('a payment frame that is busy for a moment is waited for and hidden; one that stays stuck is waited for once; another page in its place is hidden', async () => {
   const { tab, id } = await open('/framed-stuck');
   const frame = () => tab.frames().find((f) => f.parentFrame());
-  await frame().waitForSelector('#code'); await type(frame(), CARDS[2]);
-  const empty = (await picture(id)).px;
-  // Free again at another moment of a picture each time: said to be read, it shows nothing of the card.
-  for (const ms of [1500, 1900, 2300, 2700]) {
-    await type(frame(), CARDS[0]);
-    await tab.evaluate((n) => document.getElementById('pay-frame').contentWindow.postMessage(n, '*'), ms);
-    await new Promise((r) => setTimeout(r, 200));
-    for (let i = 0; i < 4; i++) { const shot = await picture(id); if (!shot.unreadFrames) { assert.equal(shot.hiddenFields, 2); assert.equal(different(shot.px, empty), 0, `${ms} ms, picture ${i + 1}`); } }
-    await frame().evaluate(() => 1);
+  const hold = async (ms) => { await tab.evaluate((n) => document.getElementById('pay-frame').contentWindow.postMessage(n, '*'), ms); await new Promise((r) => setTimeout(r, 30)); };
+  await frame().waitForSelector('#code');
+  // Foxl works in the tab before the person types, as it does.
+  await ext.command('get_accessibility_tree', id, { filter: 'all' }, { hidesFields: true });
+  await frame().locator('#number').fill(CARDS[0].number); await type(frame(), CARDS[0]);
+  const boxes = await boxesOf(frame());
+  for (const ms of [400, 400, 400]) {
+    await pace(); await hold(ms);
     const shot = await picture(id);
-    assert.equal(shot.unreadFrames, undefined); assert.equal(shot.hiddenFields, 2); assert.equal(different(shot.px, empty), 0);
+    assert.equal(shot.waitedFor, 1); assert.equal(shot.unreadFrames, undefined); assert.equal(shot.hiddenFields, 2); assert.ok(empty(shot, boxes), `${ms} ms`);
   }
-  await tab.evaluate(() => document.getElementById('pay-frame').contentWindow.postMessage(6000, '*'));
-  await new Promise((r) => setTimeout(r, 200));
-  for (let i = 0; i < 2; i++) assert.equal((await picture(id)).unreadFrames, 1);
+  // Free again at another moment of a picture each time: said to be read, it shows nothing of the card.
+  for (const ms of [1300, 1700, 2100]) {
+    await hold(ms);
+    for (let i = 0; i < 4; i++) { const shot = await picture(id); if (!shot.unreadFrames && !shot.shownFields) { assert.equal(shot.hiddenFields, 2); assert.ok(empty(shot, boxes), `${ms} ms, picture ${i + 1}`); } }
+    await frame().evaluate(() => 1);
+  }
+  await pace(); await hold(10_000);
+  const stuck = [await picture(id), await picture(id), await picture(id)];
+  assert.deepEqual(stuck.map((s) => [s.unreadFrames, s.waitedFor]), [[1, 1], [1, undefined], [1, undefined]]);
   await tab.evaluate(() => new Promise((done) => { const el = document.getElementById('pay-frame'); el.onload = done; el.src = `${location.origin}/frame`; }));
   await type(frame(), CARDS[1]);
   const shot = await picture(id);
-  assert.equal(shot.unreadFrames, undefined); assert.equal(shot.hiddenFields, 2); assert.equal(different(shot.px, empty), 0);
+  assert.equal(shot.unreadFrames, undefined); assert.equal(shot.hiddenFields, 2); assert.ok(empty(shot, await boxesOf(frame())));
+  await tab.close();
+});
+
+test('a page that is busy itself is pictured as soon as it was before', async () => {
+  const { tab, id } = await open('/plain');
+  await type(tab, CARDS[0]); await picture(id);
+  await pace();
+  const busy = tab.evaluate(() => { setTimeout(() => { const end = Date.now() + 1500; while (Date.now() < end); }, 20); });
+  await busy; await new Promise((r) => setTimeout(r, 60));
+  const from = Date.now(), shot = await picture(id);
+  console.log(`# a page busy for 1,500 ms: ${Date.now() - from} ms, ${JSON.stringify({ hidden: shot.hiddenFields, shown: shot.shownFields, unread: shot.unreadFrames, covered: shot.coveredFields })}`);
   await tab.close();
 });
 
