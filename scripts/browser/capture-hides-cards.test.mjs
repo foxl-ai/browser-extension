@@ -55,7 +55,10 @@ const routes = {
     new MutationObserver((seen) => { if (!seen.some((m) => m.type === 'attributes' && m.target.isConnected && m.target.getAttribute(m.attributeName) !== null)) return;
       const old = box.firstChild, fresh = document.createElement('input'); fresh.id = 'number'; fresh.setAttribute('autocomplete', 'cc-number'); fresh.value = old.value; old.replaceWith(fresh); window.redrawn = (window.redrawn || 0) + 1;
     }).observe(box, { attributes: true, subtree: true });</script>`, `<style>${STYLE}</style>`)),
-  '/busy-frame': send('text/html', page('<p>Ad</p><script>addEventListener("message", () => { const end = Date.now() + 6000; while (Date.now() < end); });</script>')),
+  '/busy-frame': send('text/html', page('<p>Ad</p><script>addEventListener("message", (e) => { const end = Date.now() + e.data; while (Date.now() < end); });</script>')),
+  '/stuck-ad': send('text/html', (req) => page(`${TOTAL}${PAY}<iframe id="ad" style="width:80px;height:40px" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/busy-frame"></iframe>`, `<style>${STYLE}</style>`)),
+  '/stuck-frame': send('text/html', page('<input id="number" name="cardNumber"><input id="code" name="payment[cvc]"><script>addEventListener("message", (e) => { const end = Date.now() + e.data; while (Date.now() < end); });</script>', '<link rel="stylesheet" href="/policy.css">')),
+  '/framed-stuck': send('text/html', (req) => page(`${TOTAL}<iframe id="pay-frame" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/stuck-frame"></iframe>${PAY}`, `<style>${STYLE}</style>`)),
   '/busy': send('text/html', (req) => page(`${TOTAL}${FIELDS}${PAY}<iframe id="ad" style="width:80px;height:40px" src="http://127.0.0.1:${req.headers.host.split(':')[1]}/busy-frame"></iframe>`, `<style>${STYLE}</style>`)),
 };
 
@@ -315,12 +318,58 @@ test('a frame that does not answer holds a picture half a second, not its page, 
   const { tab, id } = await open('/busy');
   await type(tab, CARDS[0]);
   await pace(); const free = Date.now(); await picture(id); const took = Date.now() - free;
-  await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage('work', '*'));
+  await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage(6000, '*'));
   await new Promise((r) => setTimeout(r, 600));
   const from = Date.now(), shot = await picture(id), ms = Date.now() - from;
   console.log(`# a picture of a page with four card fields: ${took} ms; with a busy frame: ${ms} ms`);
-  assert.equal(shot.hiddenFields, 4); assert.equal(shot.unreadFrames, true);
+  assert.equal(shot.hiddenFields, 4); assert.equal(shot.unreadFrames, 1);
   assert.ok(ms < 3_000, `${ms} ms`);
+  await tab.close();
+});
+
+test('a frame that stays stuck is waited for once: the next pictures of the page, with no card in it, are not held', async () => {
+  const { tab, id } = await open('/stuck-ad');
+  const timed = async () => { await pace(); const from = Date.now(), shot = await picture(id); return { ms: Date.now() - from, unread: shot.unreadFrames }; };
+  for (const behind of [false, true]) {
+    const other = behind ? await ext.context.newPage() : null;
+    await other?.bringToFront();
+    const free = [await timed(), await timed()];
+    await tab.evaluate(() => document.getElementById('ad').contentWindow.postMessage(7000, '*'));
+    await new Promise((r) => setTimeout(r, 200));
+    const held = [await timed(), await timed(), await timed(), await timed()];
+    console.log(`# no card, a stuck frame, ${behind ? 'behind' : 'looked at'}: free ${free.map((t) => t.ms)} ms, stuck ${held.map((t) => t.ms)} ms`);
+    assert.deepEqual([...free, ...held].map((t) => t.unread), [undefined, undefined, 1, 1, 1, 1]);
+    // The first one waits for it, the next ones do not.
+    for (const next of held.slice(1)) assert.ok(next.ms < held[0].ms - 300, `${next.ms} ms after ${held[0].ms} ms`);
+    await tab.frames().find((f) => f.url().endsWith('/busy-frame')).evaluate(() => 1); // it is free again
+    await timed(); assert.equal((await timed()).unread, undefined, 'and heard again');
+    await other?.close();
+  }
+  await tab.close();
+});
+
+test('a payment frame that was stuck is hidden as soon as it answers, and so is another page loaded into its place', async () => {
+  const { tab, id } = await open('/framed-stuck');
+  const frame = () => tab.frames().find((f) => f.parentFrame());
+  await frame().waitForSelector('#code'); await type(frame(), CARDS[2]);
+  const empty = (await picture(id)).px;
+  // Free again at another moment of a picture each time: said to be read, it shows nothing of the card.
+  for (const ms of [1500, 1900, 2300, 2700]) {
+    await type(frame(), CARDS[0]);
+    await tab.evaluate((n) => document.getElementById('pay-frame').contentWindow.postMessage(n, '*'), ms);
+    await new Promise((r) => setTimeout(r, 200));
+    for (let i = 0; i < 4; i++) { const shot = await picture(id); if (!shot.unreadFrames) { assert.equal(shot.hiddenFields, 2); assert.equal(different(shot.px, empty), 0, `${ms} ms, picture ${i + 1}`); } }
+    await frame().evaluate(() => 1);
+    const shot = await picture(id);
+    assert.equal(shot.unreadFrames, undefined); assert.equal(shot.hiddenFields, 2); assert.equal(different(shot.px, empty), 0);
+  }
+  await tab.evaluate(() => document.getElementById('pay-frame').contentWindow.postMessage(6000, '*'));
+  await new Promise((r) => setTimeout(r, 200));
+  for (let i = 0; i < 2; i++) assert.equal((await picture(id)).unreadFrames, 1);
+  await tab.evaluate(() => new Promise((done) => { const el = document.getElementById('pay-frame'); el.onload = done; el.src = `${location.origin}/frame`; }));
+  await type(frame(), CARDS[1]);
+  const shot = await picture(id);
+  assert.equal(shot.unreadFrames, undefined); assert.equal(shot.hiddenFields, 2); assert.equal(different(shot.px, empty), 0);
   await tab.close();
 });
 

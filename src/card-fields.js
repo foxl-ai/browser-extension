@@ -27,7 +27,7 @@
  * view are left out of it (`cover`).
  *
  * NOT COVERED: text the page itself draws from what was typed (a card preview), and a frame that does not answer within
- * FRAMES_MS or that Foxl has no site access to. The answer then carries `unreadFrames: true`.
+ * FRAMES_MS or that Foxl has no site access to. The answer then says how many: `unreadFrames`.
  */
 const MARK = 'data-foxl-hidden-text';
 const CLEAR = '-webkit-text-fill-color:transparent!important;-webkit-text-stroke:0 transparent!important;text-shadow:none!important;text-decoration:none!important';
@@ -46,11 +46,16 @@ const RULE = `${ON},${ON} *{transition:none!important}`
 const PAGE_MS = 5_000;
 /** How much longer than it its frames may take: one busy frame must not hold every picture of its page. */
 const FRAMES_MS = 500;
+/** And once one was given up on, in the pictures after that, for as long as it is the same frame and still has not answered (`stuck`). */
+const STUCK_MS = 50;
 const CLEAR_MS = 500;
 /** How long a hidden field may take to be drawn so; a tab in the background gets this many pictures for it. */
 const DRAWN_MS = 1_500;
 const DRAWS_MAX = 8;
 const REFS_MAX = 200;
+/** Chrome takes two pictures of a window a second. */
+const SHOTS_MS = 500;
+const NOT_HIDDEN = 'The screenshot was not taken: a card number or a code is typed in this page, and the page draws it whatever is done to hide it. Take a snapshot instead.';
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -165,7 +170,14 @@ async function cardFields({ phase, mark, rule, refs, ttlMs, token }) {
       root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
     }
     if (held.length) window.__foxlHiddenTextTimer = setTimeout(clear, ttlMs);
-    answer = { fields: held.length, gone, frames: window.length };
+    // Which frames these are, and how often each was loaded: another frame, or the same one with another page, is waited for anew.
+    const numbered = window.__foxlFrameNumbers ??= { of: new WeakMap(), last: 0 };
+    const frameOf = (el) => {
+      let frame = numbered.of.get(el);
+      if (!frame) { frame = { number: ++numbered.last, loads: 0 }; numbered.of.set(el, frame); el.addEventListener('load', () => { frame.loads += 1; }); }
+      return `${frame.number}.${frame.loads}`;
+    };
+    answer = { fields: held.length, gone, frames: window.length, which: roots.flatMap((root) => [...root.querySelectorAll('iframe,frame')]).map(frameOf).join() };
   } else {
     if (phase === 'check') {
       window.__foxlDrawnFrames?.watch.disconnect();
@@ -191,40 +203,72 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === 'CARD_FIELDS_READ' && sender.id === chrome.runtime.id) waiting.get(message.token)?.(sender, message.answer);
 });
 
+/*
+ * A FRAME THAT DOES NOT ANSWER IS WAITED FOR ONCE. A stuck ad would add FRAMES_MS to every picture of its page. So the tab is
+ * remembered with the question that frame never answered: a document answers in the order it is asked, and while that one is
+ * open it cannot answer a newer one. Chrome closes it when the frame answers, loads another page or goes away, and then, or
+ * when the frames of the page are not the same ones any more, the next picture waits in full again.
+ * An answer that still comes while the picture is taken is heard (`late`), and a card in it takes the picture anew.
+ */
+const stuck = new Map(); // tabId -> { question: Promise, known: Map<documentId, its frames> }
+
 /**
- * Asks the tab's documents (all of them, or `documentIds`). Resolves to `{ answers: Map<documentId, answer>, silent }`,
- * `silent` when a frame was left unanswered; throws when the tab's own document, or a named one, did not answer.
+ * Asks the tab's documents (all of them, or `documentIds`). Resolves to `{ answers: Map<documentId, answer>, silent, unread,
+ * late }`: `silent` when a frame was left unanswered, `unread` how many were, `late.fields` what such a frame says after all.
+ * Throws when the tab's own document, or a named one, did not answer.
  */
 async function ask(tabId, details, documentIds = null) {
   const token = documentIds ? null : crypto.randomUUID();
   const answers = new Map();
+  const late = { fields: 0 };
+  let over = false;
   let onTop;
   const top = new Promise((resolve) => { onTop = resolve; });
   const note = (documentId, frameId, answer) => {
     if (!documentId || !answer) return;
+    if (over) { if (!answers.has(documentId)) late.fields += answer.fields ?? 0; return; }
     answers.set(documentId, { ...answer, frameId });
     if (frameId === 0) onTop();
   };
   if (token) waiting.set(token, (sender, answer) => note(sender.documentId, sender.frameId, answer));
+  let silent = false;
+  const question = chrome.scripting.executeScript({
+    target: documentIds ? { tabId, documentIds } : { tabId, allFrames: true },
+    injectImmediately: true,
+    func: cardFields,
+    args: [{ refs: [], ttlMs: 0, ...details, mark: MARK, rule: RULE, token }],
+  }).then((results) => { for (const r of results) note(r.documentId, r.frameId, r.result); return 'all'; });
+  const closed = () => {
+    if (token) waiting.delete(token);
+    if (stuck.get(tabId)?.question === question) stuck.delete(tabId);
+  };
+  /** The frames the last picture heard, and the one it did not, are this picture's too. */
+  const sameAsBefore = (before) => stuck.get(tabId) === before && answers.size === before.known.size
+    && [...before.known].every(([id, which]) => answers.get(id)?.which === which);
+  const frames = async () => {
+    await top;
+    const end = Date.now() + FRAMES_MS, before = stuck.get(tabId);
+    while (!over && Date.now() < end) {
+      if (!before || !sameAsBefore(before)) { await sleep(10); continue; }
+      await sleep(STUCK_MS);
+      if (sameAsBefore(before)) break;
+    }
+    return 'some';
+  };
   try {
-    const all = chrome.scripting.executeScript({
-      target: documentIds ? { tabId, documentIds } : { tabId, allFrames: true },
-      injectImmediately: true,
-      func: cardFields,
-      args: [{ refs: [], ttlMs: 0, ...details, mark: MARK, rule: RULE, token }],
-    }).then((results) => { for (const r of results) note(r.documentId, r.frameId, r.result); return 'all'; });
-    const said = await Promise.race([
-      all,
-      ...(token ? [top.then(() => sleep(FRAMES_MS)).then(() => 'some')] : []),
-      sleep(PAGE_MS).then(() => 'none'),
-    ]);
-    all.catch(() => {});
+    const said = await Promise.race([question, ...(token ? [frames()] : []), sleep(PAGE_MS).then(() => 'none')]);
+    over = true;
+    silent = said === 'some';
     const missing = documentIds ? documentIds.some((id) => !answers.has(id)) : !answers.size;
     if (said === 'none' || missing) throw new HideFieldsError('The screenshot was not taken: the page did not say whether a card number or a code is typed in it, so it could not be hidden first. Take a snapshot instead, or try again in a moment.');
+    if (silent && details.phase === 'mark') stuck.set(tabId, { question: stuck.get(tabId)?.question ?? question, known: new Map([...answers].map(([id, a]) => [id, a.which])) });
     // A frame Chrome did not run this in at all (no site access, still loading) is one its parent counts and nobody answered for.
     const expected = [...answers.values()].reduce((n, a) => n + (a.frames ?? 0), 1);
-    return { answers, silent: said === 'some', unread: said === 'some' || expected > answers.size };
-  } finally { if (token) waiting.delete(token); }
+    return { answers, silent, unread: Math.max(silent ? 1 : 0, expected - answers.size), late };
+  } finally {
+    over = true;
+    if (silent) question.then(closed, closed); else { question.catch(() => {}); closed(); }
+  }
 }
 
 /** The refs a screenshot command names, or a throw: a list this cannot read must not pass for one it obeyed. */
@@ -238,7 +282,7 @@ function refsOf(hideFields) {
 
 /**
  * Takes the picture (`shoot`) with those fields' text hidden. Resolves to `{ picture, hidden }`, `hidden` being what the
- * answer says of it: `hiddenFields`, and `unreadFrames` when a frame was not asked.
+ * answer says of it: `hiddenFields`, and `unreadFrames`, how many frames did not answer, when any did not.
  *
  * `draws`: each `shoot` makes the tab draw anew, its own document for that very picture (the debugger's). Without it the
  * picture is a copy of the screen, and a window that draws nothing (another one covers it) resolves to `null`.
@@ -246,11 +290,17 @@ function refsOf(hideFields) {
 export async function withCardsHidden(tabId, hideFields, deadline, shoot, { draws = false, whole = false } = {}) {
   const refs = refsOf(hideFields);
   for (let again = false; ; again = true) {
-    const { answers, silent, unread } = await ask(tabId, { phase: 'mark', refs, ttlMs: Math.max(1_000, deadline - Date.now() + 1_000) });
+    const { answers, silent, unread, late } = await ask(tabId, { phase: 'mark', refs, ttlMs: Math.max(1_000, deadline - Date.now() + 1_000) });
     const documentIds = [...answers].filter(([, a]) => a.fields > 0).map(([id]) => id);
     const gone = [...answers.values()].flatMap((a) => a.gone);
-    const hidden = { hiddenFields: [...answers.values()].reduce((n, a) => n + a.fields, 0), ...(unread ? { unreadFrames: true } : {}) };
-    if (!documentIds.length && !gone.length) return { picture: await shoot(), hidden };
+    const hidden = { hiddenFields: [...answers.values()].reduce((n, a) => n + a.fields, 0), ...(unread ? { unreadFrames: unread } : {}) };
+    if (!documentIds.length && !gone.length) {
+      const picture = await shoot();
+      if (!late.fields) return { picture, hidden };
+      if (again) throw new HideFieldsError(NOT_HIDDEN);
+      await sleep(SHOTS_MS);
+      continue;
+    }
     const touched = new Set(documentIds);
     const style = (ids) => Promise.race([chrome.scripting.insertCSS({ target: { tabId, documentIds: ids }, css: RULE, origin: 'USER' }), sleep(PAGE_MS)]);
     let picture;
@@ -281,11 +331,11 @@ export async function withCardsHidden(tabId, hideFields, deadline, shoot, { draw
       if (ready) {
         picture = await shoot();
         // Every document again, for a field or a frame the page drew meanwhile; the same ones where a frame is busy.
-        ready = await ask(tabId, { phase: 'after', refs }, silent ? documentIds : null).then((said) => !drawn(said), (err) => { if (again) throw err; return false; });
+        ready = await ask(tabId, { phase: 'after', refs }, silent ? documentIds : null).then((said) => !drawn(said) && !late.fields, (err) => { if (again) throw err; return false; });
       }
       if (ready) return { picture, hidden };
-      if (again) throw new HideFieldsError('The screenshot was not taken: a card number or a code is typed in this page, and the page draws it whatever is done to hide it. Take a snapshot instead.');
-      if (picture) await sleep(500); // Chrome takes two pictures of a window a second
+      if (again) throw new HideFieldsError(NOT_HIDDEN);
+      if (picture) await sleep(SHOTS_MS);
     } finally {
       // One document at a time: a call that names one that went away does nothing in the others.
       await Promise.race([

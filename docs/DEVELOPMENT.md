@@ -43,7 +43,7 @@ The matching `browser_result` carries the same ID and a `data.success` result.
 | :--- | :--- |
 | Parameter `hideFields: ["ref_15", ...]` | Optional, at most 200 refs of the last tree: fields the desktop knows to hold a card or a code and the page's own code does not say so. A ref that is no longer on the page refuses the screenshot with `hideFieldsGone: ["ref_15"]`: read the page again and send the refs of now. |
 | Result `hiddenFields` | How many filled fields were hidden. They are drawn empty, so say that they are filled in. |
-| Result `unreadFrames: true` | A frame did not answer within half a second, or Foxl has no access to it, and is drawn as it is. |
+| Result `unreadFrames: 1` | How many frames did not answer within half a second, or Foxl has no access to, and are drawn as they are. Left out when every frame answered. While the same frame stays stuck, the next pictures of the page wait 50 ms for it. |
 | `success: false` | A field could not be hidden. Nothing of the picture is returned. |
 
 ## What a read cuts, downloads and pop-ups (0.11)
